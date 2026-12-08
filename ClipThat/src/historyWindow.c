@@ -9,9 +9,12 @@
 #include "resources.h"
 #include "mainWindow.h"
 #include <commctrl.h>
+#include <stdlib.h>
 
 #define LISTBOX_ID 2000
 #define SEARCHBOX_ID 2001
+#define ID_HISTORY_TOGGLE_PIN 2100
+#define ID_HISTORY_PASTE 2101
 #define CLASS_NAME L"ClipThatHistoryWindow"
 
 static HWND historyHwnd = NULL;
@@ -21,6 +24,8 @@ static HWND pasteTargetWindow = NULL;
 static const ClipboardEntry* historyHead = NULL;
 static wchar_t searchQuery[SEARCH_QUERY_MAX] = { 0 };
 static ClipboardEntry* searchResults = NULL;
+// Prevent WM_ACTIVATE(WA_INACTIVE) from hiding the window while the right-click menu is open.
+static bool contextMenuOpen = false;
 
 static void refreshHistoryList(void) {
 	if (listBoxHwnd == NULL) { return; }
@@ -56,9 +61,48 @@ static void historyWindowPasteSelection(void) {
 	pasteSimulate(pasteTargetWindow);
 }
 
+static void historyWindowTogglePinSelection(void) {
+	int index = (int)SendMessage(listBoxHwnd, LB_GETCURSEL, 0, 0);
+	if (index == LB_ERR) {
+		int count = (int)SendMessage(listBoxHwnd, LB_GETCOUNT, 0, 0);
+		if (count <= 0) { return; }
+		index = 0;
+	}
+	LRESULT itemData = SendMessage(listBoxHwnd, LB_GETITEMDATA, index, 0);
+	if (itemData == LB_ERR || itemData == 0) { return; }
+	const ClipboardEntry* entry = (const ClipboardEntry*)itemData;
+	if (entry->text == NULL) { return; }
+
+	// Copy text before refreshing the ListBox so we can re-select the item at its new index.
+	size_t len = wcslen(entry->text);
+	wchar_t* textCopy = malloc((len + 1) * sizeof(wchar_t));
+	if (textCopy == NULL) { return; }
+	wcscpy_s(textCopy, len + 1, entry->text);
+	bool newPinned = !entry->pinned;
+
+	mainWindowSetPinned(textCopy, newPinned);
+
+	int newCount = (int)SendMessage(listBoxHwnd, LB_GETCOUNT, 0, 0);
+	for (int i = 0; i < newCount; i++) {
+		LRESULT data = SendMessage(listBoxHwnd, LB_GETITEMDATA, i, 0);
+		if (data != LB_ERR && data != 0) {
+			const ClipboardEntry* item = (const ClipboardEntry*)data;
+			if (item->text != NULL && wcscmp(item->text, textCopy) == 0) {
+				SendMessage(listBoxHwnd, LB_SETCURSEL, i, 0);
+				break;
+			}
+		}
+	}
+	free(textCopy);
+}
+
 static LRESULT CALLBACK SearchBoxSubclassProc(HWND hwnd, UINT message, WPARAM wParam, LPARAM lParam, UINT_PTR subclassId, DWORD_PTR refData) {
 	switch (message) {
 	case WM_KEYDOWN:
+		if (wParam == 'P' && (GetKeyState(VK_CONTROL) & 0x8000) != 0) {
+			historyWindowTogglePinSelection();
+			return 0;
+		}
 		if (wParam == VK_ESCAPE) {
 			if (searchQuery[0] != L'\0') { SetWindowTextW(hwnd, L""); }
 			else { historyWindowHide(); }
@@ -78,7 +122,8 @@ static LRESULT CALLBACK SearchBoxSubclassProc(HWND hwnd, UINT message, WPARAM wP
 		}
 		break;
 	case WM_CHAR:
-		if (wParam == VK_RETURN || wParam == VK_ESCAPE) { return 0; }
+		// Suppress Enter, Escape, and Ctrl+P (0x10 DLE) so the Edit control doesn't beep.
+		if (wParam == VK_RETURN || wParam == VK_ESCAPE || wParam == 0x10) { return 0; }
 		break;
 	}
 	(void)subclassId;
@@ -89,6 +134,10 @@ static LRESULT CALLBACK SearchBoxSubclassProc(HWND hwnd, UINT message, WPARAM wP
 static LRESULT CALLBACK ListBoxSubclassProc(HWND hwnd, UINT message, WPARAM wParam, LPARAM lParam, UINT_PTR subclassId, DWORD_PTR refData) {
 	switch (message) {
 	case WM_KEYDOWN:
+		if (wParam == 'P' && (GetKeyState(VK_CONTROL) & 0x8000) != 0) {
+			historyWindowTogglePinSelection();
+			return 0;
+		}
 		if (wParam == VK_RETURN) {
 			historyWindowPasteSelection();
 			return 0;
@@ -98,6 +147,37 @@ static LRESULT CALLBACK ListBoxSubclassProc(HWND hwnd, UINT message, WPARAM wPar
 			return 0;
 		}
 		break;
+	case WM_RBUTTONUP:
+	{
+		LRESULT hit = SendMessageW(hwnd, LB_ITEMFROMPOINT, 0, lParam);
+		if (HIWORD(hit) != 0) { return 0; }
+		int index = LOWORD(hit);
+		SendMessageW(hwnd, LB_SETCURSEL, index, 0);
+
+		LRESULT itemData = SendMessageW(hwnd, LB_GETITEMDATA, index, 0);
+		if (itemData == LB_ERR || itemData == 0) { return 0; }
+		const ClipboardEntry* entry = (const ClipboardEntry*)itemData;
+
+		HMENU hMenu = CreatePopupMenu();
+		if (hMenu == NULL) { return 0; }
+		AppendMenuW(hMenu, MF_STRING, ID_HISTORY_TOGGLE_PIN, entry->pinned ? L"Unpin\tCtrl+P" : L"Pin\tCtrl+P");
+		AppendMenuW(hMenu, MF_STRING, ID_HISTORY_PASTE, L"Paste\tEnter");
+
+		POINT pt;
+		GetCursorPos(&pt);
+		contextMenuOpen = true;
+		UINT cmd = (UINT)TrackPopupMenu(hMenu, TPM_RETURNCMD | TPM_RIGHTBUTTON, pt.x, pt.y, 0, historyHwnd, NULL);
+		contextMenuOpen = false;
+		DestroyMenu(hMenu);
+
+		if (cmd == ID_HISTORY_TOGGLE_PIN) {
+			historyWindowTogglePinSelection();
+		}
+		else if (cmd == ID_HISTORY_PASTE) {
+			historyWindowPasteSelection();
+		}
+		return 0;
+	}
 	}
 	(void)subclassId;
 	(void)refData;
@@ -112,7 +192,7 @@ static LRESULT CALLBACK HistoryWndProc(HWND hwnd, UINT message, WPARAM wParam, L
 		return 0;
 	}
 	case WM_ACTIVATE:
-		if (LOWORD(wParam) == WA_INACTIVE && IsWindowVisible(hwnd)) {
+		if (LOWORD(wParam) == WA_INACTIVE && !contextMenuOpen && IsWindowVisible(hwnd)) {
 			ShowWindow(hwnd, SW_HIDE);
 		}
 		return 0;

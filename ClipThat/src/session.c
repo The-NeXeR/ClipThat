@@ -44,6 +44,11 @@ bool sessionSearch(const wchar_t* query, int maxResults, ClipboardEntry** result
 	return databaseSearchH(db, query, maxResults, results);
 }
 
+bool sessionSetPinned(const wchar_t* text, bool pinned) {
+	if (db == NULL) { return false; }
+	return databaseSetPinned(db, text, pinned);
+}
+
 void sessionShutdown(void) {
 	if (db != NULL) {
 		databaseDestroy(db);

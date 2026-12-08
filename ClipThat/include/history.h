@@ -4,9 +4,12 @@
 #include <stdbool.h>
 #include "clipboard.h"
 
-bool historyAdd(ClipboardEntry** head, const wchar_t* text);
+ClipboardEntry* historyAdd(ClipboardEntry** head, const wchar_t* text);
 void historyLimit(ClipboardEntry** head, size_t maxCount);
 void historyClear(ClipboardEntry** head);
+
+void historyClearUnpinned(ClipboardEntry** head);
+bool historySetPinned(ClipboardEntry** head, const wchar_t* text, bool pinned);
 bool historyMatchesQuery(const wchar_t* text, const wchar_t* query);
 
 #endif // !HISTORY_H

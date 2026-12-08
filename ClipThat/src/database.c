@@ -110,13 +110,21 @@ void databaseClose(Database* db) {
 
 */
 
-static const char* schemaV2 =
+// Schema v3 adds `pinned` and a composite index on (pinned DESC, lastUsed DESC, id DESC)
+// so loads, searches, and pruning keep pinned entries first without full-table sorts.
+static const char* schemaV3 =
+	"BEGIN TRANSACTION;"
 	"CREATE TABLE IF NOT EXISTS cHistory ("
 	"id INTEGER PRIMARY KEY AUTOINCREMENT,"
 	"text TEXT NOT NULL UNIQUE,"
 	"cDate INTEGER NOT NULL DEFAULT (strftime('%s','now')),"
-	"lastUsed INTEGER NOT NULL DEFAULT (strftime('%s','now'))"
-	");";
+	"lastUsed INTEGER NOT NULL DEFAULT (strftime('%s','now')),"
+	"pinned INTEGER NOT NULL DEFAULT 0"
+	");"
+	"CREATE INDEX IF NOT EXISTS idx_cHistory_pinned_lastUsed "
+	"ON cHistory (pinned DESC, lastUsed DESC, id DESC);"
+	"PRAGMA user_version = 3;"
+	"COMMIT;";
 
 static bool databaseSetVersion(Database* db, int version) {
 	char sql[64];
@@ -181,22 +189,50 @@ static bool databaseMigrateV1(Database* db) {
 	return databaseSetVersion(db, 2);
 }
 
+// Atomic v2 -> v3 upgrade: `ADD COLUMN ... DEFAULT 0` is O(1) metadata-only in SQLite,
+// and stamping PRAGMA user_version = 3 inside the same transaction prevents partial upgrades.
+static bool databaseMigrateV2ToV3(Database* db) {
+	const char* migration =
+		"BEGIN TRANSACTION;"
+		"ALTER TABLE cHistory ADD COLUMN pinned INTEGER NOT NULL DEFAULT 0;"
+		"CREATE INDEX IF NOT EXISTS idx_cHistory_pinned_lastUsed "
+		"ON cHistory (pinned DESC, lastUsed DESC, id DESC);"
+		"PRAGMA user_version = 3;"
+		"COMMIT;";
+
+	char* errMessage = NULL;
+	int rc = sqlite3_exec(db->handle, migration, NULL, NULL, &errMessage);
+	if (rc != SQLITE_OK) {
+		OutputDebugStringA("Database migration v2->v3 failed: ");
+		if (errMessage != NULL) {
+			OutputDebugStringA(errMessage);
+			OutputDebugStringA("\n");
+			sqlite3_free(errMessage);
+		}
+		sqlite3_exec(db->handle, "ROLLBACK;", NULL, NULL, NULL);
+		return false;
+	}
+	return true;
+}
+
 bool databaseInit(Database* db) {
 	if (!db || !db->handle) return false;
 
 	int version = 0;
 	if (!databaseGetVersion(db, &version)) { return false; }
 
+	// Downgrade guard: never risk corrupting a newer schema from a future version.
+	if (version > 3) {
+		OutputDebugStringA("Database version is newer than this ClipThat build supports.\n");
+		return false;
+	}
+
 	bool tableExists = false;
 	if (!databaseTableExists(db, &tableExists)) { return false; }
 
-	if (tableExists && version < 2) {
-		return databaseMigrateV1(db);
-	}
-
 	if (!tableExists) {
 		char* errMessage = NULL;
-		int rc = sqlite3_exec(db->handle, schemaV2, NULL, NULL, &errMessage);
+		int rc = sqlite3_exec(db->handle, schemaV3, NULL, NULL, &errMessage);
 		if (rc != SQLITE_OK) {
 			OutputDebugStringA("Database initialization failed: ");
 			if (errMessage != NULL) {
@@ -204,15 +240,25 @@ bool databaseInit(Database* db) {
 				OutputDebugStringA("\n");
 				sqlite3_free(errMessage);
 			}
+			sqlite3_exec(db->handle, "ROLLBACK;", NULL, NULL, NULL);
 			return false;
 		}
-		return databaseSetVersion(db, 2);
+		return true;
+	}
+
+	// Chained migrations: v1 -> v2 -> v3 upgrades cleanly in a single startup.
+	if (version < 2) {
+		if (!databaseMigrateV1(db)) { return false; }
+		version = 2;
+	}
+	if (version < 3) {
+		if (!databaseMigrateV2ToV3(db)) { return false; }
 	}
 
 	return true;
 }
 
-static bool appendHistoryEntry(ClipboardEntry** head, ClipboardEntry** tail, const wchar_t* content, long long firstCopied, long long lastUsed) {
+static bool appendHistoryEntry(ClipboardEntry** head, ClipboardEntry** tail, const wchar_t* content, long long firstCopied, long long lastUsed, bool pinned) {
 	ClipboardEntry* entry = calloc(1, sizeof(*entry));
 	if (entry == NULL) { return false; }
 	size_t length = wcslen(content) + 1;
@@ -225,6 +271,7 @@ static bool appendHistoryEntry(ClipboardEntry** head, ClipboardEntry** tail, con
 	entry->length = length - 1;
 	entry->firstCopied = firstCopied;
 	entry->lastUsed = lastUsed;
+	entry->pinned = pinned;
 	entry->next = NULL;
 	if (*head == NULL) {
 		*head = entry;
@@ -242,7 +289,7 @@ bool databaseSearchH(Database* db, const wchar_t* query, int maxResults, Clipboa
 	if (query == NULL || query[0] == L'\0' || maxResults < 1) { return true; }
 
 	sqlite3_stmt* stmt = NULL;
-	const char* sql = "SELECT text, cDate, lastUsed FROM cHistory ORDER BY lastUsed DESC;";
+	const char* sql = "SELECT text, cDate, lastUsed, pinned FROM cHistory ORDER BY pinned DESC, lastUsed DESC, id DESC;";
 
 	int rc = sqlite3_prepare_v2(db->handle, sql, -1, &stmt, NULL);
 	if (rc != SQLITE_OK) {
@@ -263,7 +310,7 @@ bool databaseSearchH(Database* db, const wchar_t* query, int maxResults, Clipboa
 		}
 		const wchar_t* content = (const wchar_t*)sqlite3_column_text16(stmt, 0);
 		if (content == NULL || !historyMatchesQuery(content, query)) { continue; }
-		if (!appendHistoryEntry(results, &tail, content, sqlite3_column_int64(stmt, 1), sqlite3_column_int64(stmt, 2))) {
+		if (!appendHistoryEntry(results, &tail, content, sqlite3_column_int64(stmt, 1), sqlite3_column_int64(stmt, 2), sqlite3_column_int(stmt, 3) != 0)) {
 			break;
 		}
 		matchCount++;
@@ -309,9 +356,11 @@ bool databaseTouchH(Database* db, const wchar_t* text, int maxDbCount) {
 	}
 	sqlite3_finalize(stmt);
 
+	// Filter `pinned = 0` on both outer DELETE and inner SELECT so pinned rows never get
+	// evicted and don't consume the user's maxDbCount budget for regular history.
 	const char* pruneSql =
-		"DELETE FROM cHistory WHERE id NOT IN "
-		"(SELECT id FROM cHistory ORDER BY lastUsed DESC LIMIT ?1);";
+		"DELETE FROM cHistory WHERE pinned = 0 AND id NOT IN "
+		"(SELECT id FROM cHistory WHERE pinned = 0 ORDER BY lastUsed DESC, id DESC LIMIT ?1);";
 
 	stmt = NULL;
 	rc = sqlite3_prepare_v2(db->handle, pruneSql, -1, &stmt, NULL);
@@ -346,7 +395,18 @@ bool databaseLoadH(Database* db, ClipboardEntry** head, int limit) {
 	ClipboardEntry* tail = NULL;
 
 	sqlite3_stmt* stmt = NULL;
-	const char* sql = "SELECT text, cDate, lastUsed FROM cHistory ORDER BY lastUsed DESC LIMIT ?1;";
+	// Load ALL pinned rows plus up to `limit` unpinned rows so a tight ramHistoryCount
+	// doesn't hide pinned snippets or crowd out normal clipboard history.
+	const char* sql =
+		"SELECT text, cDate, lastUsed, pinned FROM ("
+		"  SELECT id, text, cDate, lastUsed, pinned FROM cHistory WHERE pinned = 1 "
+		"  UNION ALL "
+		"  SELECT id, text, cDate, lastUsed, pinned FROM ("
+		"    SELECT id, text, cDate, lastUsed, pinned "
+		"    FROM cHistory WHERE pinned = 0 "
+		"    ORDER BY lastUsed DESC, id DESC LIMIT ?1"
+		"  )"
+		") ORDER BY pinned DESC, lastUsed DESC, id DESC;";
 
 	int rc = sqlite3_prepare_v2(db->handle, sql, -1, &stmt, NULL);
 	if (rc != SQLITE_OK) { return false; }
@@ -364,7 +424,7 @@ bool databaseLoadH(Database* db, ClipboardEntry** head, int limit) {
 			done = false;
 			break;
 		}
-		if (!appendHistoryEntry(head, &tail, content, sqlite3_column_int64(stmt, 1), sqlite3_column_int64(stmt, 2))) {
+		if (!appendHistoryEntry(head, &tail, content, sqlite3_column_int64(stmt, 1), sqlite3_column_int64(stmt, 2), sqlite3_column_int(stmt, 3) != 0)) {
 			done = false;
 			break;
 		}
@@ -388,7 +448,8 @@ bool databaseFlushH(Database* db) {
 		OutputDebugStringA(sqlite3_errmsg(db->handle));
 		return false;
 	}
-	returnSQL = sqlite3_exec(db->handle, "DELETE FROM cHistory;", NULL, NULL, NULL);
+	// Keep pinned entries intact when flushing history.
+	returnSQL = sqlite3_exec(db->handle, "DELETE FROM cHistory WHERE pinned = 0;", NULL, NULL, NULL);
 	if (returnSQL != SQLITE_OK) {
 		OutputDebugStringA("SQLite delete failed: ");
 		OutputDebugStringA(sqlite3_errmsg(db->handle));
@@ -401,6 +462,43 @@ bool databaseFlushH(Database* db) {
 		OutputDebugStringA(sqlite3_errmsg(db->handle));
 		OutputDebugStringA("\n");
 		sqlite3_exec(db->handle, "ROLLBACK;", NULL, NULL, NULL);
+		return false;
+	}
+	return true;
+}
+
+bool databaseSetPinned(Database* db, const wchar_t* text, bool pinned) {
+	if (!db || !db->handle || !text || text[0] == L'\0') { return false; }
+
+	// UPSERT updates only `pinned` when the row already exists (preserving cDate/lastUsed),
+	// while still persisting the item if an earlier touch missed it.
+	const char* sql =
+		"INSERT INTO cHistory (text, cDate, lastUsed, pinned) "
+		"VALUES (?1, strftime('%s','now'), strftime('%s','now'), ?2) "
+		"ON CONFLICT(text) DO UPDATE SET pinned = excluded.pinned;";
+
+	sqlite3_stmt* stmt = NULL;
+	int rc = sqlite3_prepare_v2(db->handle, sql, -1, &stmt, NULL);
+	if (rc != SQLITE_OK) {
+		OutputDebugStringA("SQLite setPinned prepare failed: ");
+		OutputDebugStringA(sqlite3_errmsg(db->handle));
+		return false;
+	}
+	rc = sqlite3_bind_text16(stmt, 1, text, -1, SQLITE_TRANSIENT);
+	if (rc != SQLITE_OK) {
+		sqlite3_finalize(stmt);
+		return false;
+	}
+	rc = sqlite3_bind_int(stmt, 2, pinned ? 1 : 0);
+	if (rc != SQLITE_OK) {
+		sqlite3_finalize(stmt);
+		return false;
+	}
+	rc = sqlite3_step(stmt);
+	sqlite3_finalize(stmt);
+	if (rc != SQLITE_DONE) {
+		OutputDebugStringA("SQLite setPinned step failed: ");
+		OutputDebugStringA(sqlite3_errmsg(db->handle));
 		return false;
 	}
 	return true;

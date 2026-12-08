@@ -8,6 +8,7 @@
 bool sessionInit(ClipboardEntry** head);
 bool sessionTouch(const wchar_t* text, size_t maxDbCount);
 bool sessionSearch(const wchar_t* query, int maxResults, ClipboardEntry** results);
+bool sessionSetPinned(const wchar_t* text, bool pinned);
 void sessionShutdown(void);
 bool sessionFlush(void);
 

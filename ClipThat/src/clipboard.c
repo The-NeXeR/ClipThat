@@ -53,8 +53,6 @@ bool clipboardSetText(HWND owner, const wchar_t* text) {
 	if (SetClipboardData(CF_UNICODETEXT, gMem) == NULL) { goto cleanup; }
 	gMem = NULL;
 
-	//clipboardSeq = GetClipboardSequenceNumber();
-	//clipboardPending = true;
 	success = true;
 
 cleanup:
@@ -75,9 +73,17 @@ bool clipboardPauseStatus(void) {
 	return clipboardPaused;
 }
 
-bool clipboardHandleUpdate(HWND owner, ClipboardEntry** head, size_t maxHistoryCount, size_t maxEntryChars, bool* entrySkipped) {
+bool clipboardHandleUpdate(
+	HWND owner,
+	ClipboardEntry** head,
+	size_t maxHistoryCount,
+	size_t maxEntryChars,
+	bool* entrySkipped,
+	const ClipboardEntry** updatedEntry
+) {
 	if (head == NULL) { return false; }
 	if (entrySkipped != NULL) { *entrySkipped = false; }
+	if (updatedEntry != NULL) { *updatedEntry = NULL; }
 	UINT currentSeq = GetClipboardSequenceNumber();
 	if (clipboardPending && currentSeq == clipboardSeq) {
 		clipboardPending = false;
@@ -135,9 +141,12 @@ bool clipboardHandleUpdate(HWND owner, ClipboardEntry** head, size_t maxHistoryC
 	copy[len] = L'\0';
 	GlobalUnlock(dataHandle);
 	CloseClipboard();
-	bool added = historyAdd(head, copy);
+	ClipboardEntry* entry = historyAdd(head, copy);
 	free(copy);
-	if (!added) { return false; }
+	if (entry == NULL) { return false; }
+	// Safe to pass `entry` out after historyLimit(): `entry` is either pinned (never pruned)
+	// or the newest unpinned entry (position #1, never pruned while maxHistoryCount >= 1).
 	historyLimit(head, maxHistoryCount);
+	if (updatedEntry != NULL) { *updatedEntry = entry; }
 	return true;
 }

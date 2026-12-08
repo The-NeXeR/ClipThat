@@ -11,5 +11,6 @@
 
 bool mainWindowCreate(HINSTANCE hInstance);
 void mainWindowEntry(const ClipboardEntry* entry);
+void mainWindowSetPinned(const wchar_t* text, bool pinned);
 
 #endif // !MAIN_WINDOW_H

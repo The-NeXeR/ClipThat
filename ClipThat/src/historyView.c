@@ -1,6 +1,7 @@
 #include "historyView.h"
 #include "history.h"
 #include <stdlib.h>
+#include <stdio.h>
 #include <wchar.h>
 #define MAX_PREVIEW_LENGTH 120
 
@@ -48,7 +49,17 @@ static bool appendEntryToListBox(HWND listBoxHwnd, const ClipboardEntry* entry) 
 		OutputDebugStringW(L"historyPreviewBuild: failed to build preview, skipping entry.\n");
 		return false;
 	}
-	LRESULT index = SendMessage(listBoxHwnd, LB_ADDSTRING, 0, (LPARAM)preview);
+	// Use plain ASCII "[PIN] " because the legacy Win32 LISTBOX uses SYSTEM_FONT by default
+	// where surrogate-pair emoji render as empty boxes (Clay+Raylib will use an icon later).
+	LRESULT index;
+	if (entry->pinned) {
+		wchar_t labeled[MAX_PREVIEW_LENGTH + 16];
+		_snwprintf_s(labeled, sizeof(labeled) / sizeof(labeled[0]), _TRUNCATE, L"[PIN] %s", preview);
+		index = SendMessage(listBoxHwnd, LB_ADDSTRING, 0, (LPARAM)labeled);
+	}
+	else {
+		index = SendMessage(listBoxHwnd, LB_ADDSTRING, 0, (LPARAM)preview);
+	}
 	free(preview);
 	if (index == LB_ERR || index == LB_ERRSPACE) {
 		OutputDebugStringW(L"historyPopulateListBox: failed to add preview to list box.\n");

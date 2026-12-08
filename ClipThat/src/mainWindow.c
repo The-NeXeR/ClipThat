@@ -7,6 +7,7 @@
 #include "resources.h"
 #include "settings.h"
 #include <stdio.h>
+#include <stdlib.h>
 
 #define HOTKEY_SHOW_HISTORY 1
 
@@ -57,9 +58,9 @@ static LRESULT CALLBACK MainWndProc(HWND hwnd, UINT message, WPARAM wParam, LPAR
 	case WM_COMMAND:
 		switch (LOWORD(wParam)) {
 		case ID_TRAY_FLUSH_HISTORY:
-			if (MessageBoxW(hwnd, L"Are you sure? This will delete all Clipboard's History.", L"Confirmation", MB_YESNO | MB_ICONWARNING) == IDYES) {
+			if (MessageBoxW(hwnd, L"Are you sure? This will delete all unpinned clipboard history (pinned entries will be kept).", L"Confirmation", MB_YESNO | MB_ICONWARNING) == IDYES) {
 				sessionFlush();
-				historyClear(&head);
+				historyClearUnpinned(&head);
 				historyWindowRefresh(head);
 			}
 			break;
@@ -78,14 +79,16 @@ static LRESULT CALLBACK MainWndProc(HWND hwnd, UINT message, WPARAM wParam, LPAR
 
 	case WM_CLIPBOARDUPDATE:
 	{
-		ClipboardEntry* previousHead = head;
 		bool entrySkipped = false;
-		if (clipboardHandleUpdate(hwnd, &head, settingsGet()->ramHistoryCount, (size_t)settingsGet()->maxEntryChars, &entrySkipped)) {
+		const ClipboardEntry* updatedEntry = NULL;
+		if (clipboardHandleUpdate(hwnd, &head, (size_t)settingsGet()->ramHistoryCount, (size_t)settingsGet()->maxEntryChars, &entrySkipped, &updatedEntry)) {
 			if (entrySkipped) {
 				trayIconNotify(L"ClipThat", L"Skipped a large entry, raise maxEntryChars in settings.ini to keep those copies.");
 			}
-			else if (head != previousHead) {
-				sessionTouch(head->text, settingsGet()->dbHistoryCount);
+			else if (updatedEntry != NULL) {
+				// Pinned entries stay at `*head`, so new unpinned copies land after them;
+				// persist the actual added/promoted node rather than `head->text`.
+				sessionTouch(updatedEntry->text, (size_t)settingsGet()->dbHistoryCount);
 				historyWindowRefresh(head);
 			}
 		}
@@ -102,8 +105,36 @@ static LRESULT CALLBACK MainWndProc(HWND hwnd, UINT message, WPARAM wParam, LPAR
 }
 void mainWindowEntry(const ClipboardEntry* entry) {
 	if (entry == NULL || entry->text == NULL) { return; }
-	if (!historyAdd(&head, entry->text)) { return; }
-	sessionTouch(head->text, settingsGet()->dbHistoryCount);
+	ClipboardEntry* updated = historyAdd(&head, entry->text);
+	if (updated == NULL) { return; }
+	historyLimit(&head, (size_t)settingsGet()->ramHistoryCount);
+	sessionTouch(updated->text, (size_t)settingsGet()->dbHistoryCount);
+	historyWindowRefresh(head);
+}
+
+void mainWindowSetPinned(const wchar_t* text, bool pinned) {
+	if (text == NULL || text[0] == L'\0') { return; }
+
+	// Copy first: if `text` came from historyWindow's `searchResults`,
+	// historyWindowRefresh() below frees `searchResults`.
+	size_t len = wcslen(text);
+	wchar_t* textCopy = malloc((len + 1) * sizeof(wchar_t));
+	if (textCopy == NULL) { return; }
+	wcscpy_s(textCopy, len + 1, text);
+
+	// If pinning an older DB-search result that was evicted from RAM, restore it
+	// into RAM first so it appears immediately in the pinned section.
+	if (!historySetPinned(&head, textCopy, pinned) && pinned) {
+		if (historyAdd(&head, textCopy) != NULL) {
+			historySetPinned(&head, textCopy, true);
+		}
+	}
+
+	// Re-apply unpinned RAM limit (unpinning can push unpinned count above the cap).
+	historyLimit(&head, (size_t)settingsGet()->ramHistoryCount);
+	sessionSetPinned(textCopy, pinned);
+
+	free(textCopy);
 	historyWindowRefresh(head);
 }
 

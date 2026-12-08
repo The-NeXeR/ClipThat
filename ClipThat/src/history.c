@@ -77,48 +77,98 @@ static ClipboardEntry* historyDetachDuplicate(ClipboardEntry** head, const wchar
 	return NULL;
 }
 
-bool historyAdd(ClipboardEntry** head, const wchar_t* text)
-{
-	if (head == NULL || text == NULL || *text == L'\0') { return false; }
+// Enforce one invariant everywhere: all pinned entries stay at the front
+// (ordered by lastUsed DESC), followed by unpinned entries (ordered by lastUsed DESC).
+// This keeps RAM order aligned with SQLite's `ORDER BY pinned DESC, lastUsed DESC, id DESC`.
+static void historyInsertOrdered(ClipboardEntry** head, ClipboardEntry* entry) {
+	if (head == NULL || entry == NULL) { return; }
+	ClipboardEntry* pre = NULL;
+	ClipboardEntry* curr = *head;
 
-	ClipboardEntry* existing = historyDetachDuplicate(head, text);
-
-	if (existing != NULL) {
-		existing->lastUsed = (long long)time(NULL);
-		existing->next = *head;
-		*head = existing;
-		return true;
+	while (curr != NULL) {
+		if (entry->pinned) {
+			if (!curr->pinned || curr->lastUsed <= entry->lastUsed) { break; }
+		}
+		else {
+			if (!curr->pinned && curr->lastUsed <= entry->lastUsed) { break; }
+		}
+		pre = curr;
+		curr = curr->next;
 	}
+	entry->next = curr;
+	if (pre == NULL) { *head = entry; }
+	else { pre->next = entry; }
+}
 
+ClipboardEntry* historyAdd(ClipboardEntry** head, const wchar_t* text) {
+	if (head == NULL || text == NULL || *text == L'\0') { return NULL; }
+	ClipboardEntry* exist = historyDetachDuplicate(head, text);
+	if (exist != NULL) {
+		// Re-copying or re-pasting a pinned item updates its MRU timestamp
+		// and promotes it within the pinned block without unpinning it.
+		exist->lastUsed = (long long)time(NULL);
+		historyInsertOrdered(head, exist);
+		return exist;
+	}
 	ClipboardEntry* entry = calloc(1, sizeof(*entry));
-	if (entry == NULL) { return false; }
-
+	if (entry == NULL) { return NULL; }
 	entry->text = dupString(text);
 	if (entry->text == NULL) {
 		free(entry);
-		return false;
+		return NULL;
 	}
 	entry->firstCopied = (long long)time(NULL);
 	entry->lastUsed = entry->firstCopied;
 	entry->length = wcslen(entry->text);
-	entry->next = *head;
-	*head = entry;
+	entry->pinned = false;
+	historyInsertOrdered(head, entry);
+	return entry;
+}
+
+bool historySetPinned(ClipboardEntry** head, const wchar_t* text, bool pinned) {
+	if (head == NULL || *head == NULL || text == NULL || *text == L'\0') { return false; }
+	ClipboardEntry* entry = historyDetachDuplicate(head, text);
+	if (entry == NULL) { return false; }
+	entry->pinned = pinned;
+	historyInsertOrdered(head, entry);
 	return true;
 }
 
 void historyLimit(ClipboardEntry** head, size_t maxCount) {
 	if (head == NULL || *head == NULL || maxCount == 0) { return; }
+	ClipboardEntry* previous = NULL;
 	ClipboardEntry* current = *head;
-	size_t count = 1;
-	while (current->next != NULL && count < maxCount) {
-		current = current->next;
-		count++;
-	}
-	ClipboardEntry* overflow = current->next;
-	current->next = NULL;
-	while (overflow != NULL) {
-		ClipboardEntry* next = overflow->next;
-		deleteEntry(overflow);
-		overflow = next;
+	size_t unpinnedCount = 0;
+	while (current != NULL) {
+		ClipboardEntry* next = current->next;
+		if (!current->pinned) {
+			unpinnedCount++;
+			if (unpinnedCount > maxCount) {
+				if (previous == NULL) { *head = next; }
+				else { previous->next = next; }
+				deleteEntry(current);
+				current = next;
+				continue;
+			}
+		}
+		previous = current;
+		current = next;
 	}
 }
+
+void historyClearUnpinned(ClipboardEntry** head) {
+	if (head == NULL || *head == NULL) { return; }
+	ClipboardEntry* previous = NULL;
+	ClipboardEntry* current = *head;
+	while (current != NULL) {
+		ClipboardEntry* next = current->next;
+		if (!current->pinned) {
+			if (previous == NULL) { *head = next; }
+			else { previous->next = next; }
+			deleteEntry(current);
+		}
+		else { previous = current; }
+		current = next;
+	}
+}
+
