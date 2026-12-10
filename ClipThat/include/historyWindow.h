@@ -9,5 +9,7 @@ void historyWindowRefresh(const ClipboardEntry* head);
 void historyWindowShow(const ClipboardEntry* head, HWND targetWindow);
 void historyWindowHide(void);
 bool historyWindowIsVisible(void);
+void historyWindowTick(void);
+void historyWindowShutdown(void);
 
 #endif // !HISTORY_WINDOW_H

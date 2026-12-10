@@ -14,6 +14,7 @@
 static ClipboardEntry* head = NULL;
 static HWND lastForegroundWindow = NULL;
 static UINT taskbarCreatedMsg = 0;
+static bool exitRequested = false;
 
 static LRESULT CALLBACK MainWndProc(HWND hwnd, UINT message, WPARAM wParam, LPARAM lParam) {
 	switch (message) {
@@ -24,6 +25,7 @@ static LRESULT CALLBACK MainWndProc(HWND hwnd, UINT message, WPARAM wParam, LPAR
 		return 0;
 
 	case WM_DESTROY:
+		exitRequested = true;
 		sessionShutdown();
 		historyClear(&head);
 		RemoveClipboardFormatListener(hwnd);
@@ -67,6 +69,7 @@ static LRESULT CALLBACK MainWndProc(HWND hwnd, UINT message, WPARAM wParam, LPAR
 		case ID_TRAY_PAUSE_CAPTURE:
 			clipboardPause(!clipboardPauseStatus());
 			trayIconSetTip(clipboardPauseStatus() ? L"ClipThat (Paused)" : L"ClipThat");
+			historyWindowRefresh(head);
 			break;
 		case ID_TRAY_SHOW_HISTORY:
 			historyWindowShow(head, lastForegroundWindow);
@@ -136,6 +139,34 @@ void mainWindowSetPinned(const wchar_t* text, bool pinned) {
 
 	free(textCopy);
 	historyWindowRefresh(head);
+}
+
+void mainWindowDeleteEntry(const wchar_t* text) {
+	if (text == NULL || text[0] == L'\0') { return; }
+	size_t len = wcslen(text);
+	wchar_t* textCopy = malloc((len + 1) * sizeof(wchar_t));
+	if (textCopy == NULL) { return; }
+	wcscpy_s(textCopy, len + 1, text);
+
+	historyRemove(&head, textCopy);
+	sessionDelete(textCopy);
+
+	free(textCopy);
+	historyWindowRefresh(head);
+}
+
+int mainWindowTotalCount(void) {
+	int dbCount = sessionCount();
+	if (dbCount >= 0) { return dbCount; }
+	int count = 0;
+	for (const ClipboardEntry* curr = head; curr != NULL; curr = curr->next) {
+		count++;
+	}
+	return count;
+}
+
+bool mainWindowShouldExit(void) {
+	return exitRequested;
 }
 
 bool mainWindowCreate(HINSTANCE hInstance) {

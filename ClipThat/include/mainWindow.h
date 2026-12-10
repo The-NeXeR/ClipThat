@@ -12,5 +12,8 @@
 bool mainWindowCreate(HINSTANCE hInstance);
 void mainWindowEntry(const ClipboardEntry* entry);
 void mainWindowSetPinned(const wchar_t* text, bool pinned);
+void mainWindowDeleteEntry(const wchar_t* text);
+int mainWindowTotalCount(void);
+bool mainWindowShouldExit(void);
 
 #endif // !MAIN_WINDOW_H

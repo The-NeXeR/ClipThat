@@ -20,7 +20,12 @@ static Settings current = {
 	DEFAULT_MAX_ENTRY_CHARS,
 	DEFAULT_HOTKEY_MODIFIERS,
 	DEFAULT_HOTKEY_KEY,
-	true
+	true,
+	true,
+	{ 0, VK_RETURN },
+	{ MOD_SHIFT, VK_RETURN },
+	{ MOD_CONTROL, 'P' },
+	{ 0, VK_DELETE }
 };
 
 static char asciiLowerCase(char c) { return (c >= 'A' && c <= 'Z') ? (char)(c + ('a' - 'A')) : c; }
@@ -124,6 +129,54 @@ static bool parseKeys(const char* value, unsigned int* outValue) {
 	return false;
 }
 
+static bool parseNamedKey(const char* word, unsigned int* outVk) {
+	if (word == NULL || outVk == NULL || word[0] == '\0') { return false; }
+	if (equalIgnoreCase(word, "enter") || equalIgnoreCase(word, "return")) { *outVk = VK_RETURN; return true; }
+	if (equalIgnoreCase(word, "del") || equalIgnoreCase(word, "delete")) { *outVk = VK_DELETE; return true; }
+	if (equalIgnoreCase(word, "back") || equalIgnoreCase(word, "backspace")) { *outVk = VK_BACK; return true; }
+	if (equalIgnoreCase(word, "space") || equalIgnoreCase(word, "spc")) { *outVk = VK_SPACE; return true; }
+	if (equalIgnoreCase(word, "tab")) { *outVk = VK_TAB; return true; }
+	if (equalIgnoreCase(word, "esc") || equalIgnoreCase(word, "escape")) { *outVk = VK_ESCAPE; return true; }
+	if (equalIgnoreCase(word, "ins") || equalIgnoreCase(word, "insert")) { *outVk = VK_INSERT; return true; }
+	if (equalIgnoreCase(word, "home")) { *outVk = VK_HOME; return true; }
+	if (equalIgnoreCase(word, "end")) { *outVk = VK_END; return true; }
+	if (equalIgnoreCase(word, "pgup") || equalIgnoreCase(word, "pageup")) { *outVk = VK_PRIOR; return true; }
+	if (equalIgnoreCase(word, "pgdn") || equalIgnoreCase(word, "pagedown")) { *outVk = VK_NEXT; return true; }
+	return parseKeys(word, outVk);
+}
+
+static bool parseShortcutBinding(const char* value, ShortcutBinding* outBinding) {
+	if (value == NULL || outBinding == NULL || value[0] == '\0') { return false; }
+	unsigned int mods = 0;
+	unsigned int vk = 0;
+	bool hasKey = false;
+	const char* ptr = value;
+	while (*ptr != '\0') {
+		while (*ptr == '+' || *ptr == ',' || *ptr == ' ' || *ptr == '\t') { ptr++; }
+		if (*ptr == '\0') { break; }
+		const char* word = ptr;
+		while (*ptr != '\0' && *ptr != '+' && *ptr != ',' && *ptr != ' ' && *ptr != '\t') { ptr++; }
+		size_t wordLen = (size_t)(ptr - word);
+		char tok[24];
+		if (wordLen == 0 || wordLen >= sizeof(tok)) { return false; }
+		for (size_t i = 0; i < wordLen; i++) { tok[i] = asciiLowerCase(word[i]); }
+		tok[wordLen] = '\0';
+
+		if (strcmp(tok, "ctrl") == 0 || strcmp(tok, "control") == 0) { mods |= MOD_CONTROL; }
+		else if (strcmp(tok, "alt") == 0) { mods |= MOD_ALT; }
+		else if (strcmp(tok, "shift") == 0) { mods |= MOD_SHIFT; }
+		else if (strcmp(tok, "win") == 0 || strcmp(tok, "windows") == 0) { mods |= MOD_WIN; }
+		else {
+			if (hasKey || !parseNamedKey(tok, &vk)) { return false; }
+			hasKey = true;
+		}
+	}
+	if (!hasKey) { return false; }
+	outBinding->modifiers = mods;
+	outBinding->vk = vk;
+	return true;
+}
+
 static void applyCount(const char* value, int* target, int fallback, int minimum, int maximum) {
 	long parsed = 0;
 	if (parseDigits(value, &parsed) && parsed >= minimum && parsed <= maximum) { *target = (int)parsed; }
@@ -173,11 +226,30 @@ static void applyLine(const char* line) {
 	else if (strcmp(name, "startwithwindows") == 0) {
 		if (!parseBoolean(valueBuffer, &current.startWithWindows)) { current.startWithWindows = true; }
 	}
+	else if (strcmp(name, "autoupdate") == 0) {
+		if (!parseBoolean(valueBuffer, &current.autoUpdate)) { current.autoUpdate = true; }
+	}
 	else if (strcmp(name, "hotkeymodifiers") == 0) {
 		if (!parseModifiers(valueBuffer, &current.hotkeyModifiers)) { current.hotkeyModifiers = DEFAULT_HOTKEY_MODIFIERS; }
 	}
 	else if (strcmp(name, "hotkeykey") == 0) {
 		if (!parseKeys(valueBuffer, &current.hotkeyKey)) { current.hotkeyKey = DEFAULT_HOTKEY_KEY; }
+	}
+	else if (strcmp(name, "shortcutpaste") == 0) {
+		ShortcutBinding b;
+		if (parseShortcutBinding(valueBuffer, &b)) { current.shortcutPaste = b; }
+	}
+	else if (strcmp(name, "shortcutplainpaste") == 0) {
+		ShortcutBinding b;
+		if (parseShortcutBinding(valueBuffer, &b)) { current.shortcutPlainPaste = b; }
+	}
+	else if (strcmp(name, "shortcutpin") == 0) {
+		ShortcutBinding b;
+		if (parseShortcutBinding(valueBuffer, &b)) { current.shortcutPin = b; }
+	}
+	else if (strcmp(name, "shortcutdelete") == 0) {
+		ShortcutBinding b;
+		if (parseShortcutBinding(valueBuffer, &b)) { current.shortcutDelete = b; }
 	}
 }
 
@@ -218,6 +290,17 @@ static void buildModifiersText(unsigned int modifiers, char* buffer, size_t buff
 
 static void buildKeyText(unsigned int key, char* buffer, size_t bufferSize) {
 	if (buffer == NULL || bufferSize == 0) { return; }
+	if (key == VK_RETURN) { _snprintf_s(buffer, bufferSize, _TRUNCATE, "Enter"); return; }
+	if (key == VK_DELETE) { _snprintf_s(buffer, bufferSize, _TRUNCATE, "Del"); return; }
+	if (key == VK_BACK) { _snprintf_s(buffer, bufferSize, _TRUNCATE, "Back"); return; }
+	if (key == VK_SPACE) { _snprintf_s(buffer, bufferSize, _TRUNCATE, "Space"); return; }
+	if (key == VK_TAB) { _snprintf_s(buffer, bufferSize, _TRUNCATE, "Tab"); return; }
+	if (key == VK_ESCAPE) { _snprintf_s(buffer, bufferSize, _TRUNCATE, "Esc"); return; }
+	if (key == VK_INSERT) { _snprintf_s(buffer, bufferSize, _TRUNCATE, "Ins"); return; }
+	if (key == VK_HOME) { _snprintf_s(buffer, bufferSize, _TRUNCATE, "Home"); return; }
+	if (key == VK_END) { _snprintf_s(buffer, bufferSize, _TRUNCATE, "End"); return; }
+	if (key == VK_PRIOR) { _snprintf_s(buffer, bufferSize, _TRUNCATE, "PgUp"); return; }
+	if (key == VK_NEXT) { _snprintf_s(buffer, bufferSize, _TRUNCATE, "PgDn"); return; }
 	if ((key >= 0x30 && key <= 0x39) || (key >= 0x41 && key <= 0x5A)) {
 		if (bufferSize >= 2) {
 			buffer[0] = (char)key;
@@ -233,6 +316,20 @@ static void buildKeyText(unsigned int key, char* buffer, size_t bufferSize) {
 		return;
 	}
 	_snprintf_s(buffer, bufferSize, _TRUNCATE, "%u", key);
+}
+
+static void buildShortcutText(ShortcutBinding binding, char* buffer, size_t bufferSize) {
+	if (buffer == NULL || bufferSize == 0) { return; }
+	char mods[32];
+	char key[16];
+	buildModifiersText(binding.modifiers, mods, sizeof(mods));
+	buildKeyText(binding.vk, key, sizeof(key));
+	if (mods[0] != '\0') {
+		_snprintf_s(buffer, bufferSize, _TRUNCATE, "%s+%s", mods, key);
+	}
+	else {
+		_snprintf_s(buffer, bufferSize, _TRUNCATE, "%s", key);
+	}
 }
 
 
@@ -285,8 +382,16 @@ bool settingsSave(void) {
 	}
 	char modifiersText[32];
 	char keyText[16];
+	char pasteText[48];
+	char plainText[48];
+	char pinText[48];
+	char delText[48];
 	buildModifiersText(current.hotkeyModifiers, modifiersText, sizeof(modifiersText));
 	buildKeyText(current.hotkeyKey, keyText, sizeof(keyText));
+	buildShortcutText(current.shortcutPaste, pasteText, sizeof(pasteText));
+	buildShortcutText(current.shortcutPlainPaste, plainText, sizeof(plainText));
+	buildShortcutText(current.shortcutPin, pinText, sizeof(pinText));
+	buildShortcutText(current.shortcutDelete, delText, sizeof(delText));
 	int written = fprintf(file,
 		"# ClipThat settings - edit and restart to apply\r\n"
 		"ramHistoryCount=%d\r\n"
@@ -294,15 +399,25 @@ bool settingsSave(void) {
 		"searchResultLimit=%d\r\n"
 		"maxEntryChars=%d\r\n"
 		"startWithWindows=%s\r\n"
+		"autoUpdate=%s\r\n"
 		"hotkeyModifiers=%s\r\n"
-		"hotkeyKey=%s\r\n",
+		"hotkeyKey=%s\r\n"
+		"shortcutPaste=%s\r\n"
+		"shortcutPlainPaste=%s\r\n"
+		"shortcutPin=%s\r\n"
+		"shortcutDelete=%s\r\n",
 		current.ramHistoryCount,
 		current.dbHistoryCount,
 		current.searchResultLimit,
 		current.maxEntryChars,
 		current.startWithWindows ? "true" : "false",
+		current.autoUpdate ? "true" : "false",
 		modifiersText,
-		keyText);
+		keyText,
+		pasteText,
+		plainText,
+		pinText,
+		delText);
 	bool ok = (written > 0);
 	if (fclose(file) != 0) { ok = false; }
 	if (ok) {
@@ -334,4 +449,47 @@ void settingsHotkeyText(wchar_t* buffer, size_t bufferSize) {
 	for (size_t i = 0; i < keyLength; i++) { wideKey[i] = (wchar_t)keyText[i]; }
 	wideKey[keyLength] = L'\0';
 	_snwprintf_s(buffer, bufferSize, _TRUNCATE, L"%s+%s", wideModifiers, wideKey);
+}
+
+void settingsSetShortcut(ShortcutAction action, ShortcutBinding binding) {
+	if (binding.vk == 0) { return; }
+	switch (action) {
+	case SHORTCUT_PASTE: current.shortcutPaste = binding; break;
+	case SHORTCUT_PLAIN_PASTE: current.shortcutPlainPaste = binding; break;
+	case SHORTCUT_PIN: current.shortcutPin = binding; break;
+	case SHORTCUT_DELETE: current.shortcutDelete = binding; break;
+	}
+}
+
+void settingsFormatKeyLabel(unsigned int vk, char* buffer, size_t bufferSize) {
+	if (buffer == NULL || bufferSize == 0) { return; }
+	switch (vk) {
+	case VK_RETURN: _snprintf_s(buffer, bufferSize, _TRUNCATE, "ENT"); return;
+	case VK_DELETE: _snprintf_s(buffer, bufferSize, _TRUNCATE, "DEL"); return;
+	case VK_BACK:   _snprintf_s(buffer, bufferSize, _TRUNCATE, "BACK"); return;
+	case VK_SPACE:  _snprintf_s(buffer, bufferSize, _TRUNCATE, "SPC"); return;
+	case VK_TAB:    _snprintf_s(buffer, bufferSize, _TRUNCATE, "TAB"); return;
+	case VK_ESCAPE: _snprintf_s(buffer, bufferSize, _TRUNCATE, "ESC"); return;
+	case VK_INSERT: _snprintf_s(buffer, bufferSize, _TRUNCATE, "INS"); return;
+	case VK_HOME:   _snprintf_s(buffer, bufferSize, _TRUNCATE, "HOME"); return;
+	case VK_END:    _snprintf_s(buffer, bufferSize, _TRUNCATE, "END"); return;
+	case VK_PRIOR:  _snprintf_s(buffer, bufferSize, _TRUNCATE, "PGUP"); return;
+	case VK_NEXT:   _snprintf_s(buffer, bufferSize, _TRUNCATE, "PGDN"); return;
+	default: break;
+	}
+	if ((vk >= '0' && vk <= '9') || (vk >= 'A' && vk <= 'Z')) {
+		if (bufferSize >= 2) {
+			buffer[0] = (char)vk;
+			buffer[1] = '\0';
+		}
+		else {
+			buffer[0] = '\0';
+		}
+		return;
+	}
+	if (vk >= 0x70 && vk <= 0x87) {
+		_snprintf_s(buffer, bufferSize, _TRUNCATE, "F%u", vk - 0x70 + 1);
+		return;
+	}
+	_snprintf_s(buffer, bufferSize, _TRUNCATE, "K%u", vk);
 }

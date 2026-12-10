@@ -134,6 +134,14 @@ bool historySetPinned(ClipboardEntry** head, const wchar_t* text, bool pinned) {
 	return true;
 }
 
+bool historyRemove(ClipboardEntry** head, const wchar_t* text) {
+	if (head == NULL || *head == NULL || text == NULL || *text == L'\0') { return false; }
+	ClipboardEntry* entry = historyDetachDuplicate(head, text);
+	if (entry == NULL) { return false; }
+	deleteEntry(entry);
+	return true;
+}
+
 void historyLimit(ClipboardEntry** head, size_t maxCount) {
 	if (head == NULL || *head == NULL || maxCount == 0) { return; }
 	ClipboardEntry* previous = NULL;

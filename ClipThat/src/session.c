@@ -29,6 +29,11 @@ bool sessionInit(ClipboardEntry** head) {
 	}
 	return true;
 }
+bool sessionLoadAll(ClipboardEntry** head, int maxCount) {
+	if (db == NULL || head == NULL || maxCount < 1) { return false; }
+	*head = NULL;
+	return databaseLoadH(db, head, maxCount);
+}
 bool sessionFlush(void) {
 	if (db == NULL) { return false; }
 	return databaseFlushH(db);
@@ -47,6 +52,16 @@ bool sessionSearch(const wchar_t* query, int maxResults, ClipboardEntry** result
 bool sessionSetPinned(const wchar_t* text, bool pinned) {
 	if (db == NULL) { return false; }
 	return databaseSetPinned(db, text, pinned);
+}
+
+bool sessionDelete(const wchar_t* text) {
+	if (db == NULL) { return false; }
+	return databaseDeleteEntry(db, text);
+}
+
+int sessionCount(void) {
+	if (db == NULL) { return -1; }
+	return databaseCountH(db);
 }
 
 void sessionShutdown(void) {

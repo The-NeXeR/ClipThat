@@ -1,0 +1,23 @@
+#ifndef CLIPTHAT_VERSION_H
+#define CLIPTHAT_VERSION_H
+
+#ifndef CLIPTHAT_VERSION_MAJOR
+#define CLIPTHAT_VERSION_MAJOR 2
+#endif
+
+#ifndef CLIPTHAT_VERSION_MINOR
+#define CLIPTHAT_VERSION_MINOR 0
+#endif
+
+#ifndef CLIPTHAT_VERSION_PATCH
+#define CLIPTHAT_VERSION_PATCH 0
+#endif
+
+#ifndef CLIPTHAT_VERSION_STR
+#define CLIPTHAT_VERSION_STR "2.0.0"
+#endif
+
+#define CLIPTHAT_GITHUB_HOST L"api.github.com"
+#define CLIPTHAT_GITHUB_RELEASES_PATH L"/repos/The-NeXeR/ClipThat/releases/latest"
+
+#endif // !CLIPTHAT_VERSION_H

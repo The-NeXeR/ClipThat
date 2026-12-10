@@ -1,3 +1,5 @@
 #include "../include/resources.h"
 
 IDI_ICON ICON "ClipThat.ico"
+IDR_FONT_RUBIK_REG RCDATA "fonts/Rubik-Regular.ttf"
+IDR_FONT_RUBIK_MED RCDATA "fonts/Rubik-Medium.ttf"

@@ -20,11 +20,13 @@ void databaseClose(Database* db);
 // database setup
 bool databaseInit(Database* db);
 
-// database load/touch/search/pin
+// database load/touch/search/pin/delete/count
 bool databaseLoadH(Database* db, ClipboardEntry** head, int limit);
 bool databaseTouchH(Database* db, const wchar_t* text, int maxDbCount);
 bool databaseSearchH(Database* db, const wchar_t* query, int maxResults, ClipboardEntry** results);
 bool databaseSetPinned(Database* db, const wchar_t* text, bool pinned);
+bool databaseDeleteEntry(Database* db, const wchar_t* text);
+int databaseCountH(Database* db);
 
 // database flush
 bool databaseFlushH(Database* db);

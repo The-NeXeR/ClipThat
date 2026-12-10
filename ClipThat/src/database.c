@@ -503,3 +503,34 @@ bool databaseSetPinned(Database* db, const wchar_t* text, bool pinned) {
 	}
 	return true;
 }
+
+bool databaseDeleteEntry(Database* db, const wchar_t* text) {
+	if (!db || !db->handle || !text || text[0] == L'\0') { return false; }
+	const char* sql = "DELETE FROM cHistory WHERE text = ?1;";
+	sqlite3_stmt* stmt = NULL;
+	if (sqlite3_prepare_v2(db->handle, sql, -1, &stmt, NULL) != SQLITE_OK) {
+		return false;
+	}
+	if (sqlite3_bind_text16(stmt, 1, text, -1, SQLITE_TRANSIENT) != SQLITE_OK) {
+		sqlite3_finalize(stmt);
+		return false;
+	}
+	int rc = sqlite3_step(stmt);
+	sqlite3_finalize(stmt);
+	return rc == SQLITE_DONE;
+}
+
+int databaseCountH(Database* db) {
+	if (!db || !db->handle) { return -1; }
+	const char* sql = "SELECT COUNT(*) FROM cHistory;";
+	sqlite3_stmt* stmt = NULL;
+	if (sqlite3_prepare_v2(db->handle, sql, -1, &stmt, NULL) != SQLITE_OK) {
+		return -1;
+	}
+	int count = -1;
+	if (sqlite3_step(stmt) == SQLITE_ROW) {
+		count = sqlite3_column_int(stmt, 0);
+	}
+	sqlite3_finalize(stmt);
+	return count;
+}
