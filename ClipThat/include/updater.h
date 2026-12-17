@@ -29,4 +29,4 @@ bool updaterParseUpdatedArg(const char* cmdLine, wchar_t* outVersion, size_t out
 void updaterCleanupOldBinary(bool retryBriefly);
 bool updaterCheckAndApply(void (*releaseSingleInstance)(void), bool (*reacquireSingleInstance)(void));
 
-#endif // !CLIPTHAT_UPDATER_H
+#endif

@@ -9,7 +9,7 @@
 static int buildUiCodepoints(int* out, int cap) {
     int n = 0;
     for (int cp = 32; cp <= 126 && n < cap; cp++) { out[n++] = cp; }
-    static const int extras[] = { 0x00B7, 0x00D7, 0x2014, 0x2026 }; /* middot, mult, emdash, ellipsis */
+    static const int extras[] = { 0x00B7, 0x00D7, 0x2014, 0x2026 };
     for (size_t i = 0; i < sizeof(extras) / sizeof(extras[0]) && n < cap; i++) {
         out[n++] = extras[i];
     }
@@ -21,6 +21,7 @@ static Font bakeEmbeddedFont(const unsigned char* bytes, int dataSize, int pxSiz
         Font f = LoadFontFromMemory(".ttf", bytes, dataSize, pxSize, (int*)cps, cpCount);
         if (f.texture.id != 0 && f.glyphs != NULL) {
             SetTextureFilter(f.texture, TEXTURE_FILTER_POINT);
+            SetTextureWrap(f.texture, TEXTURE_WRAP_CLAMP);
             return f;
         }
     }
@@ -34,6 +35,7 @@ static Font bakeDiskFont(const char* const* candidates, size_t count, int pxSize
             Font f = LoadFontEx(candidates[i], pxSize, (int*)cps, cpCount);
             if (f.texture.id != 0 && f.glyphs != NULL) {
                 SetTextureFilter(f.texture, TEXTURE_FILTER_POINT);
+                SetTextureWrap(f.texture, TEXTURE_WRAP_CLAMP);
                 return f;
             }
         }
@@ -265,7 +267,7 @@ static void drawTruncatedText(Font f, const Clay_TextRenderData* td, Vector2 pos
         buf[cut + 3] = '\0';
     }
 
-    Vector2 snappedPos = { floorf(pos.x + 0.25f), floorf(pos.y + 0.25f) };
+    Vector2 snappedPos = { roundf(pos.x), roundf(pos.y) };
     DrawTextEx(f, buf, snappedPos, fontSize, spacing, col);
 }
 
@@ -412,6 +414,10 @@ void uiRendererDrawCommands(Clay_RenderCommandArray commands, UiState* state, co
                     rect.y + (rect.height - sz) * 0.5f,
                     sz, sz
                 };
+                if (ce->animT == 0.0f) {
+                    iconRect.x = roundf(iconRect.x);
+                    iconRect.y = roundf(iconRect.y);
+                }
                 if (ce->icon == UI_ICON_SEARCH) {
                     uiDrawSearchIconAnimated(iconRect, c, ce->animT);
                 }
@@ -449,7 +455,7 @@ void uiRendererDrawCommands(Clay_RenderCommandArray commands, UiState* state, co
                 DrawTextPro(f, ce->text, pos, (Vector2){ 0.0f, 0.0f }, -90.0f, fs, sp, c);
             }
             else if (ce->type == UI_CUSTOM_CAPTURE_DOT) {
-                DrawCircleV((Vector2){ rect.x + rect.width * 0.5f, rect.y + rect.height * 0.5f }, 4.0f, c);
+                DrawCircleV((Vector2){ roundf(rect.x + rect.width * 0.5f), roundf(rect.y + rect.height * 0.5f) }, 4.0f, c);
             }
             else if (ce->type == UI_CUSTOM_COLOR_CHIP) {
                 DrawRectangleRec(rect, c);

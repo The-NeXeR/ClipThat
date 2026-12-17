@@ -67,7 +67,7 @@ typedef struct UiDisplayItem {
     unsigned char colorR;
     unsigned char colorG;
     unsigned char colorB;
-    int slotNumber; /* 1..9 or 0 */
+    int slotNumber;
 } UiDisplayItem;
 
 typedef enum UiActionRequest {
@@ -103,7 +103,6 @@ typedef struct UiState {
     float lastMouseX;
     float lastMouseY;
 
-    /* Action button hover animations (Pin, Delete) & floating tooltip */
     int hoveredActionBtn;
     int hoveredActionRow;
     float actionHoverAnim[2];
@@ -114,7 +113,6 @@ typedef struct UiState {
     float tooltipAnchorW;
     float tooltipAnchorH;
 
-    /* Delete row collapse animation & "Removed · ..." toast */
     bool deleteActive;
     int deletingIndex;
     float deleteAnim;
@@ -123,11 +121,9 @@ typedef struct UiState {
     float deleteToastAnim;
     char deleteToastText[72];
 
-    /* Frame re-entrancy guard against background WM_CLIPBOARDUPDATE */
     bool inFrame;
     bool deferredRefreshPending;
 
-    /* Virtualized smooth scrolling */
     float scrollY;
     float targetScrollY;
     float maxScrollY;
@@ -136,7 +132,6 @@ typedef struct UiState {
     bool draggingScrollbar;
     float scrollbarGrabOffsetY;
 
-    /* Fonts ref for text truncation */
     const void* fontsPtr;
 
     int totalEntryCount;
@@ -155,15 +150,18 @@ typedef struct UiState {
     void* rlHwnd;
     void* pasteTargetHwnd;
 
-    /* Deferred action executed cleanly after Clay_EndLayout() */
+    double lastTickTime;
+    double lastRenderTime;
+    int redrawFramesRemaining;
+    uint64_t renderedFrameCount;
+
     UiActionRequest pendingAction;
     int pendingActionIndex;
     int pendingTabClick;
 
-    /* Drag & edge-resize tracking in desktop screen coordinates */
     bool draggingWindow;
     bool resizingWindow;
-    int resizeEdges; /* bit 1 = right, bit 2 = bottom */
+    int resizeEdges;
     int dragStartCursorX;
     int dragStartCursorY;
     int dragStartWinX;
@@ -171,14 +169,12 @@ typedef struct UiState {
     int dragStartWinW;
     int dragStartWinH;
 
-    /* Per-frame pools reset before each Clay_BeginLayout() */
     UiCustomElement customPool[UI_CUSTOM_POOL_CAP];
     int customPoolUsed;
 
     char stringArena[UI_STRING_ARENA_CAP];
     size_t stringArenaUsed;
 
-    /* Clay runtime storage */
     void* clayArenaMem;
     size_t clayArenaSize;
     bool clayErrorTriggered;
@@ -215,4 +211,4 @@ static inline Clay_String uiPushString(UiState* state, const char* str) {
     return (Clay_String){ .isStaticallyAllocated = false, .length = (int32_t)len, .chars = dst };
 }
 
-#endif /* UI_TYPES_H */
+#endif

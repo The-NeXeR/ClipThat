@@ -19,4 +19,4 @@ void uiRendererFitText(const UiFonts* fonts, uint16_t fontId, float fontSize, fl
 Clay_Dimensions uiRendererMeasureText(Clay_StringSlice text, Clay_TextElementConfig* config, void* userData);
 void uiRendererDrawCommands(Clay_RenderCommandArray commands, UiState* state, const UiFonts* fonts);
 
-#endif /* UI_RENDERER_H */
+#endif

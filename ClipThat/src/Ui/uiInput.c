@@ -112,7 +112,6 @@ void uiInputAnimate(UiState* state, float dt) {
     if (state == NULL) { return; }
     if (dt <= 0.0f || dt > 0.1f) { dt = 1.0f / 60.0f; }
 
-    /* Search focus transition */
     float searchTarget = state->searchFocused ? 1.0f : 0.0f;
     float sAlpha = 1.0f - expf(-16.0f * dt);
     state->searchFocusAnim += (searchTarget - state->searchFocusAnim) * sAlpha;
@@ -121,7 +120,6 @@ void uiInputAnimate(UiState* state, float dt) {
     }
     state->caretPhase += dt;
 
-    /* Per-action-button hover transition (2 buttons: Pin, Delete) */
     float aAlpha = 1.0f - expf(-18.0f * dt);
     for (int b = 0; b < 2; b++) {
         float target = (state->hoveredActionBtn == b) ? 1.0f : 0.0f;
@@ -131,7 +129,6 @@ void uiInputAnimate(UiState* state, float dt) {
         }
     }
 
-    /* Action tooltip fade + slide */
     float tTarget = (state->hoveredActionBtn >= 0 && state->tooltipText[0] != '\0') ? 1.0f : 0.0f;
     float tAlpha = 1.0f - expf(-14.0f * dt);
     state->tooltipAnim += (tTarget - state->tooltipAnim) * tAlpha;
@@ -139,7 +136,6 @@ void uiInputAnimate(UiState* state, float dt) {
         state->tooltipAnim = tTarget;
     }
 
-    /* Delete row collapse animation (~160ms) */
     if (state->deleteActive) {
         state->deleteAnim += dt * 6.25f;
         if (state->deleteAnim >= 1.0f) {
@@ -148,7 +144,6 @@ void uiInputAnimate(UiState* state, float dt) {
         }
     }
 
-    /* Delete "Removed · ..." confirmation toast fade */
     if (state->deleteToastTimer > 0.0f) {
         state->deleteToastTimer -= dt;
         if (state->deleteToastTimer < 0.0f) { state->deleteToastTimer = 0.0f; }
@@ -159,7 +154,6 @@ void uiInputAnimate(UiState* state, float dt) {
         state->deleteToastAnim = toastTarget;
     }
 
-    /* Smooth virtual scroll */
     float scAlpha = 1.0f - expf(-16.0f * dt);
     if (fabsf(state->targetScrollY - state->scrollY) < 0.35f) {
         state->scrollY = state->targetScrollY;
@@ -209,8 +203,24 @@ static void handleScrollbarAndWheel(UiState* state, Vector2 m) {
     }
 }
 
-void uiInputUpdate(UiState* state) {
-    if (state == NULL) { return; }
+bool uiInputHasFastAnimations(const UiState* state) {
+    if (state == NULL) { return false; }
+    float searchTarget = state->searchFocused ? 1.0f : 0.0f;
+    if (fabsf(searchTarget - state->searchFocusAnim) > 0.005f) { return true; }
+    for (int b = 0; b < 2; b++) {
+        float target = (state->hoveredActionBtn == b) ? 1.0f : 0.0f;
+        if (fabsf(target - state->actionHoverAnim[b]) > 0.005f) { return true; }
+    }
+    float tTarget = (state->hoveredActionBtn >= 0 && state->tooltipText[0] != '\0') ? 1.0f : 0.0f;
+    if (fabsf(tTarget - state->tooltipAnim) > 0.005f) { return true; }
+    if (state->deleteActive) { return true; }
+    if (state->deleteToastTimer > 0.0f || state->deleteToastAnim > 0.005f) { return true; }
+    if (fabsf(state->targetScrollY - state->scrollY) > 0.35f) { return true; }
+    return false;
+}
+
+bool uiInputUpdate(UiState* state, float dt) {
+    if (state == NULL) { return false; }
 
     uiPlatformPollKeyboard();
 
@@ -219,11 +229,24 @@ void uiInputUpdate(UiState* state) {
     state->lastMouseX = m.x;
     state->lastMouseY = m.y;
 
+    bool inputActive = state->mouseMovedThisFrame ||
+                       IsMouseButtonPressed(MOUSE_BUTTON_LEFT) ||
+                       IsMouseButtonPressed(MOUSE_BUTTON_RIGHT) ||
+                       IsMouseButtonReleased(MOUSE_BUTTON_LEFT) ||
+                       IsMouseButtonReleased(MOUSE_BUTTON_RIGHT) ||
+                       uiPlatformAnyKeyJustPressed();
+
+    bool wasDragging = state->draggingWindow || state->resizingWindow || state->draggingScrollbar;
     handleWindowDragAndResize(state, m);
     handleScrollbarAndWheel(state, m);
-    uiInputAnimate(state, GetFrameTime());
+    if (wasDragging || state->draggingWindow || state->resizingWindow || state->draggingScrollbar) {
+        inputActive = true;
+    }
+    if (GetMouseWheelMove() != 0.0f) {
+        inputActive = true;
+    }
+    uiInputAnimate(state, dt);
 
-    /* Click SearchBar to focus (resets caret breath); click outside unfocuses */
     if (IsMouseButtonPressed(MOUSE_BUTTON_LEFT) && !state->resizingWindow) {
         bool inSearchBar = (m.y >= (float)UI_TITLE_H && m.y <= (float)(UI_TITLE_H + UI_SEARCH_H) &&
                             m.x >= 0.0f && m.x <= (float)state->windowW);
@@ -231,6 +254,7 @@ void uiInputUpdate(UiState* state) {
             state->caretPhase = 0.0f;
         }
         state->searchFocused = inSearchBar;
+        inputActive = true;
     }
 
     unsigned int mods = uiPlatformGetModifiers();
@@ -239,6 +263,7 @@ void uiInputUpdate(UiState* state) {
     if ((mods & (CLIP_MOD_CONTROL | CLIP_MOD_ALT | CLIP_MOD_WIN)) == 0) {
         int cp = GetCharPressed();
         while (cp > 0) {
+            inputActive = true;
             if (!state->searchFocused && cp == '/') {
                 state->searchFocused = true;
                 state->caretPhase = 0.0f;
@@ -280,6 +305,7 @@ void uiInputUpdate(UiState* state) {
         }
         state->caretPhase = 0.0f;
         searchChanged = true;
+        inputActive = true;
     }
 
     if (searchChanged) {
@@ -288,6 +314,7 @@ void uiInputUpdate(UiState* state) {
         state->scrollY = 0.0f;
         state->targetScrollY = 0.0f;
         uiRebuildItems(state);
+        inputActive = true;
     }
 
     if (IsKeyPressed(KEY_DOWN) || IsKeyPressedRepeat(KEY_DOWN)) {
@@ -295,12 +322,14 @@ void uiInputUpdate(UiState* state) {
             state->selectedIndex = (state->selectedIndex + 1) % state->itemCount;
             scrollSelectedIntoView(state);
         }
+        inputActive = true;
     }
     if (IsKeyPressed(KEY_UP) || IsKeyPressedRepeat(KEY_UP)) {
         if (state->itemCount > 0) {
             state->selectedIndex = (state->selectedIndex - 1 + state->itemCount) % state->itemCount;
             scrollSelectedIntoView(state);
         }
+        inputActive = true;
     }
     if (IsKeyPressed(KEY_PAGE_DOWN) || IsKeyPressedRepeat(KEY_PAGE_DOWN)) {
         if (state->itemCount > 0) {
@@ -310,6 +339,7 @@ void uiInputUpdate(UiState* state) {
             if (state->selectedIndex >= state->itemCount) state->selectedIndex = state->itemCount - 1;
             scrollSelectedIntoView(state);
         }
+        inputActive = true;
     }
     if (IsKeyPressed(KEY_PAGE_UP) || IsKeyPressedRepeat(KEY_PAGE_UP)) {
         if (state->itemCount > 0) {
@@ -319,6 +349,7 @@ void uiInputUpdate(UiState* state) {
             if (state->selectedIndex < 0) state->selectedIndex = 0;
             scrollSelectedIntoView(state);
         }
+        inputActive = true;
     }
     if (IsKeyPressed(KEY_ESCAPE)) {
         if (state->searchLen > 0) {
@@ -331,7 +362,7 @@ void uiInputUpdate(UiState* state) {
         else {
             state->pendingAction = UI_ACT_HIDE;
         }
-        return;
+        return true;
     }
 
     if (state->selectedIndex >= 0 && state->selectedIndex < state->itemCount) {
@@ -352,7 +383,7 @@ void uiInputUpdate(UiState* state) {
                 if (matchShortcutBinding(bindings[i].b, mods, searchHasText, state->searchFocused)) {
                     state->pendingAction = bindings[i].act;
                     state->pendingActionIndex = state->selectedIndex;
-                    return;
+                    return true;
                 }
             }
         }
@@ -363,8 +394,10 @@ void uiInputUpdate(UiState* state) {
             if (uiPlatformIsVkJustPressed((unsigned int)('1' + s))) {
                 state->pendingAction = UI_ACT_PASTE;
                 state->pendingActionIndex = s;
-                return;
+                return true;
             }
         }
     }
+
+    return inputActive;
 }

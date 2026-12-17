@@ -1,7 +1,7 @@
 cmake_minimum_required(VERSION 3.15)
 
 project(ClipThat
-    VERSION 2.0.0
+    VERSION 2.0.1
     DESCRIPTION "Lightweight clipboard manager for Windows"
     LANGUAGES C
 )
@@ -9,9 +9,6 @@ project(ClipThat
 set(CMAKE_C_STANDARD 11)
 set(CMAKE_C_STANDARD_REQUIRED ON)
 
-# ---------------------------------------------------------------------------
-# Third-party UI dependencies: Raylib 5.5 + Clay v0.14
-# ---------------------------------------------------------------------------
 include(FetchContent)
 
 set(BUILD_EXAMPLES OFF CACHE BOOL "" FORCE)
@@ -87,7 +84,6 @@ target_include_directories(ClipThat PRIVATE
 )
 
 if(MSVC)
-    # Additional security checks on ClipThat code (without breaking third-party deps)
     target_compile_options(ClipThat PRIVATE /sdl)
     set_source_files_properties(src/Ui/uiClayImpl.c PROPERTIES COMPILE_OPTIONS "/sdl-")
 endif()
@@ -108,10 +104,10 @@ target_link_libraries(ClipThat PRIVATE
     gdi32
     winmm
     dwmapi
-    winhttp   # auto-update HTTPS queries and downloads
+    winhttp
     kernel32
     user32    # windows, clipboard, hotkeys, simulated input
-    comctl32  # SetWindowSubclass (window close guard & subclassing)
+    comctl32
     advapi32  # registry API (startup registration)
     shell32   # tray icon, SHGetKnownFolderPath
     ole32     # CoTaskMemFree

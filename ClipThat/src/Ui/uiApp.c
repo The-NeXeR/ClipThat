@@ -47,7 +47,7 @@ static void makeDeleteToastPreview(const char* title, char* out, size_t outSize)
     char shortTitle[40];
     size_t i = 0;
     while (title[i] != '\0' && i < 32) {
-        /* Avoid slicing mid-UTF-8 continuation sequence at cut limit */
+
         if (i >= 29 && ((unsigned char)title[i] & 0xC0) == 0x80) { break; }
         shortTitle[i] = title[i];
         i++;
@@ -104,7 +104,6 @@ static void executePendingAction(UiState* state) {
         return;
     }
 
-    /* Commit any in-flight delete animation first so target indices map to live items */
     if (state->deleteActive) {
         bool wasBefore = (state->deletingIndex >= 0 && idx > state->deletingIndex);
         uiAppCommitPendingDelete(state);
@@ -156,7 +155,7 @@ static void executePendingAction(UiState* state) {
     }
 }
 
-static void renderFrameInternal(UiState* state, bool pollLiveInput, float simMouseX, float simMouseY, float simDt) {
+static void renderLayoutAndDraw(UiState* state) {
     state->windowW = GetScreenWidth();
     state->windowH = GetScreenHeight();
     if (state->windowW < 100) state->windowW = UI_DEFAULT_W;
@@ -167,16 +166,6 @@ static void renderFrameInternal(UiState* state, bool pollLiveInput, float simMou
     state->pendingTabClick = -1;
 
     Clay_SetLayoutDimensions((Clay_Dimensions){ (float)state->windowW, (float)state->windowH });
-
-    if (pollLiveInput) {
-        Vector2 m = GetMousePosition();
-        Clay_SetPointerState((Clay_Vector2){ m.x, m.y }, IsMouseButtonDown(MOUSE_BUTTON_LEFT));
-        uiInputUpdate(state);
-    }
-    else {
-        Clay_SetPointerState((Clay_Vector2){ simMouseX, simMouseY }, false);
-        uiInputAnimate(state, simDt);
-    }
 
     state->inFrame = true;
     Clay_BeginLayout();
@@ -203,13 +192,20 @@ static void renderFrameInternal(UiState* state, bool pollLiveInput, float simMou
     uiRendererDrawCommands(cmds, state, &gFonts);
     EndDrawing();
     state->inFrame = false;
+    state->renderedFrameCount++;
+    state->lastRenderTime = GetTime();
+}
 
+static bool handlePostDrawActions(UiState* state) {
+    bool didAction = (state->pendingTabClick >= 0) || (state->pendingAction != UI_ACT_NONE);
     executePendingAction(state);
 
     if (state->deferredRefreshPending && state->visible) {
         state->deferredRefreshPending = false;
         uiAppRefresh(state->ramHead);
+        didAction = true;
     }
+    return didAction;
 }
 
 bool uiAppCreate(void) {
@@ -231,7 +227,7 @@ bool uiAppCreate(void) {
     if (!IsWindowReady()) { return false; }
 
     SetExitKey(KEY_NULL);
-    SetTargetFPS(60);
+    SetTargetFPS(0);
 
     gState.rlHwnd = GetWindowHandle();
     gState.deletingIndex = -1;
@@ -288,6 +284,9 @@ void uiAppShow(const struct ClipboardEntry* head, void* targetHwnd) {
     uiPlatformResetKeyEdgeState();
     gState.visible = true;
     gState.showTimestamp = GetTime();
+    gState.lastTickTime = gState.showTimestamp;
+    gState.lastRenderTime = 0.0;
+    gState.redrawFramesRemaining = 2;
 }
 
 void uiAppHide(void) {
@@ -315,6 +314,7 @@ void uiAppRefresh(const struct ClipboardEntry* head) {
     if (gState.visible) {
         reloadFullDbCache(&gState);
         uiRebuildItems(&gState);
+        gState.redrawFramesRemaining = 2;
     }
 }
 
@@ -325,14 +325,66 @@ bool uiAppIsVisible(void) {
 void uiAppTick(void) {
     if (!gInitialized || !gState.visible) { return; }
 
+    double now = GetTime();
     if (!gState.draggingWindow && !gState.resizingWindow && !gState.draggingScrollbar &&
-        (GetTime() - gState.showTimestamp) > 0.35 &&
+        (now - gState.showTimestamp) > 0.35 &&
         !uiPlatformIsForeground(gState.rlHwnd)) {
         uiAppHide();
         return;
     }
 
-    renderFrameInternal(&gState, true, 0.0f, 0.0f, 1.0f / 60.0f);
+    float dt = (gState.lastTickTime > 0.0) ? (float)(now - gState.lastTickTime) : (1.0f / 60.0f);
+    gState.lastTickTime = now;
+    if (dt < 0.001f) dt = 0.001f;
+    if (dt > 0.05f) dt = 0.05f;
+
+    Vector2 m = GetMousePosition();
+    Clay_SetPointerState((Clay_Vector2){ m.x, m.y }, IsMouseButtonDown(MOUSE_BUTTON_LEFT));
+    bool inputActive = uiInputUpdate(&gState, dt);
+
+    bool paintDirty = uiPlatformConsumePaintDirty();
+    bool sizeChanged = (GetScreenWidth() != gState.windowW || GetScreenHeight() != gState.windowH);
+    bool hasFastAnim = uiInputHasFastAnimations(&gState);
+    bool hasCaretOnly = (!hasFastAnim && gState.searchFocused);
+    bool caretDue = hasCaretOnly && ((now - gState.lastRenderTime) >= 0.050);
+    bool shouldDraw = inputActive || paintDirty || sizeChanged || hasFastAnim || caretDue || (gState.redrawFramesRemaining > 0);
+
+    if (shouldDraw) {
+        if (gState.redrawFramesRemaining > 0) {
+            gState.redrawFramesRemaining--;
+        }
+        if (inputActive && gState.redrawFramesRemaining < 1) {
+            gState.redrawFramesRemaining = 1;
+        }
+
+        double frameStart = GetTime();
+        renderLayoutAndDraw(&gState);
+
+        if (handlePostDrawActions(&gState) && gState.visible && gState.redrawFramesRemaining < 2) {
+            gState.redrawFramesRemaining = 2;
+        }
+
+        if (gState.visible && (uiInputHasFastAnimations(&gState) || gState.redrawFramesRemaining > 0)) {
+            double elapsedMs = (GetTime() - frameStart) * 1000.0;
+            if (elapsedMs < 16.0) {
+                unsigned int remMs = (unsigned int)(16.0 - elapsedMs);
+                if (remMs >= 1u) {
+                    uiPlatformWaitForEvents(remMs);
+                }
+            }
+        }
+        return;
+    }
+
+    unsigned int waitMs = 200u;
+    if (hasCaretOnly) {
+        double remMs = 50.0 - (now - gState.lastRenderTime) * 1000.0;
+        if (remMs < 1.0) remMs = 1.0;
+        if (remMs > 50.0) remMs = 50.0;
+        waitMs = (unsigned int)remMs;
+    }
+    uiPlatformWaitForEvents(waitMs);
+    PollInputEvents();
 }
 
 void uiAppShutdown(void) {
@@ -367,5 +419,8 @@ const UiFonts* uiAppGetFonts(void) {
 }
 
 void uiAppRenderTestFrame(float simMouseX, float simMouseY, float fixedDt) {
-    renderFrameInternal(&gState, false, simMouseX, simMouseY, fixedDt);
+    Clay_SetPointerState((Clay_Vector2){ simMouseX, simMouseY }, false);
+    uiInputAnimate(&gState, fixedDt);
+    renderLayoutAndDraw(&gState);
+    handlePostDrawActions(&gState);
 }

@@ -21,17 +21,18 @@ int uiAppRunSmokeTest(void) {
     const UiFonts* fonts = uiAppGetFonts();
     state->smokeTestMode = true;
 
-    /* 1. Comprehensive backend & 2,000-row DB/history load tests */
     char backendReport[2048] = { 0 };
     bool backendOk = uiPlatformRunBackendSelfTest(backendReport, sizeof(backendReport));
 
-    /* 2. Discrete GPU check */
     char glRenderer[256] = { 0 };
     char glVendor[256] = { 0 };
     uiPlatformGetOpenGlRenderer(glRenderer, sizeof(glRenderer), glVendor, sizeof(glVendor));
-    bool gpuOk = (strstr(glRenderer, "NVIDIA") != NULL) || (strstr(glVendor, "NVIDIA") != NULL);
+    bool gpuOk = (glRenderer[0] != '\0' &&
+                  strcmp(glRenderer, "(null)") != 0 &&
+                  strstr(glRenderer, "GDI Generic") == NULL &&
+                  strstr(glRenderer, "NVIDIA") == NULL &&
+                  strstr(glVendor, "NVIDIA") == NULL);
 
-    /* 3. Embedded 1:1 Rubik font slot verification */
     Font defFont = GetFontDefault();
     static const int expectedBaseSizes[UI_FONT_COUNT] = { 10, 11, 12, 13, 13, 14, 15, 15 };
     bool fontsOk = (fonts != NULL && fonts->loaded);
@@ -43,7 +44,6 @@ int uiAppRunSmokeTest(void) {
         }
     }
 
-    /* 4. uiRendererFitText boundary & UTF-8 checks */
     char fitBuf[64];
     uiRendererFitText(fonts, UI_FONT_TITLE_15, 15.0f, 120.0f, "", fitBuf, sizeof(fitBuf));
     bool fitEmptyOk = (fitBuf[0] == '\0');
@@ -56,7 +56,6 @@ int uiAppRunSmokeTest(void) {
     bool fitUtf8Ok = (fitBuf[0] != '\0');
     bool fitOk = fitEmptyOk && fitTruncOk && fitUtf8Ok;
 
-    /* 5. Load 7 realistic Layer 1 items at compact 520x640 */
     struct ClipboardEntry* sample = uiPlatformCreateSampleHistory();
     state->ramHead = sample;
     state->activeTab = UI_TAB_ALL;
@@ -71,7 +70,6 @@ int uiAppRunSmokeTest(void) {
     for (int i = 0; i < 4; i++) { uiAppRenderTestFrame(200.0f, 150.0f, 1.0f / 60.0f); }
     TakeScreenshot("smoke_layer1_520x640.png");
 
-    /* 6. Search bar click-focus animation test ("Looking for something?" fades out) */
     state->searchFocused = true;
     state->caretPhase = 0.0f;
     for (int i = 0; i < 24; i++) { uiAppRenderTestFrame(200.0f, 150.0f, 1.0f / 60.0f); }
@@ -82,7 +80,6 @@ int uiAppRunSmokeTest(void) {
     state->searchFocused = false;
     for (int i = 0; i < 24; i++) { uiAppRenderTestFrame(200.0f, 150.0f, 1.0f / 60.0f); }
 
-    /* 7. Action icon hover + tooltip animation check (Row 0 Pin + Delete only, no Plain/Copy) */
     Clay_ElementData pinBtnData = Clay_GetElementData(CLAY_IDI("RowAction", 0));
     Clay_ElementData delBtnData = Clay_GetElementData(CLAY_IDI("RowAction", 1));
     Clay_ElementData extraBtnData = Clay_GetElementData(CLAY_IDI("RowAction", 2));
@@ -113,10 +110,8 @@ int uiAppRunSmokeTest(void) {
                           !extraBtnData.found);
     TakeScreenshot("smoke_action_tooltip.png");
 
-    /* Move cursor off actions to reset tooltip */
     for (int i = 0; i < 16; i++) { uiAppRenderTestFrame(200.0f, 150.0f, 1.0f / 60.0f); }
 
-    /* 8. Empty-match search + empty-tab crash regression checks */
     _snprintf_s(state->searchUtf8, sizeof(state->searchUtf8), _TRUNCATE, "zzzz_no_match_999");
     state->searchLen = strlen(state->searchUtf8);
     state->searchFocused = true;
@@ -129,7 +124,6 @@ int uiAppRunSmokeTest(void) {
     state->searchFocused = false;
     uiRebuildItems(state);
 
-    /* 9. Dynamic footer shortcut rebinding visual test */
     const Settings* s = settingsGet();
     ShortcutBinding origPaste = s->shortcutPaste;
     ShortcutBinding origPlain = s->shortcutPlainPaste;
@@ -148,7 +142,6 @@ int uiAppRunSmokeTest(void) {
     settingsSetShortcut(SHORTCUT_PIN,         origPin);
     settingsSetShortcut(SHORTCUT_DELETE,      origDel);
 
-    /* 10. Filter & pin/delete UI consistency checks */
     state->activeTab = UI_TAB_PINNED; uiRebuildItems(state);
     bool tabPinnedOk = (state->itemCount == 2);
     state->activeTab = UI_TAB_IMAGES; uiRebuildItems(state);
@@ -168,7 +161,6 @@ int uiAppRunSmokeTest(void) {
     uiRebuildItems(state);
     bool pinIncOk = (state->pinnedCount == 3);
 
-    /* Animated delete collapse + "Removed · ..." toast + rapid double-delete checks */
     state->pendingAction = UI_ACT_DELETE;
     state->pendingActionIndex = 3;
     uiAppRenderTestFrame(200.0f, 150.0f, 1.0f / 60.0f);
@@ -182,7 +174,6 @@ int uiAppRunSmokeTest(void) {
                        (state->deleteToastAnim > 0.80f) && (strstr(state->deleteToastText, "Removed") != NULL);
     TakeScreenshot("smoke_delete_toast.png");
 
-    /* Rapid consecutive deletes (second delete interrupts first mid-collapse cleanly) */
     state->pendingAction = UI_ACT_DELETE;
     state->pendingActionIndex = 3;
     uiAppRenderTestFrame(200.0f, 150.0f, 1.0f / 60.0f);
@@ -195,7 +186,6 @@ int uiAppRunSmokeTest(void) {
     bool delRapidOk = !state->deleteActive && (state->itemCount == 4);
     bool delOk = delMidOk && delCommitOk && delRapidOk;
 
-    /* 11. 5,000-item load, search filter, resize & smooth scroll stress test */
     uiPlatformClearEntryList(&sample);
     sample = uiPlatformCreateLargeSampleHistory(5000);
     state->ramHead = sample;
@@ -233,12 +223,16 @@ int uiAppRunSmokeTest(void) {
     bool resizeMaxOk = (GetScreenWidth() == 680 && GetScreenHeight() == 760);
     double loadMs = (GetTime() - t0) * 1000.0;
 
+    for (int i = 0; i < 45; i++) { uiAppRenderTestFrame(180.0f, 150.0f, 1.0f / 30.0f); }
+    bool idleOk = !uiInputHasFastAnimations(state) && (state->renderedFrameCount > 0);
+
     bool clayOk = !state->clayErrorTriggered;
     bool allPassed = backendOk && gpuOk && fontsOk && fitOk &&
                      noCaretInitiallyOk && countDefaultOk && searchAnimOk &&
                      actionHoverOk && emptySearchCountOk && tabPinnedOk &&
                      tabImageOk && tabFileOk && searchOk && pinIncOk && delOk &&
-                     load5kOk && search5kOk && scroll5kOk && resizeMinOk && resizeMaxOk && clayOk;
+                     load5kOk && search5kOk && scroll5kOk && resizeMinOk && resizeMaxOk &&
+                     idleOk && clayOk;
 
     FILE* rep = NULL;
     fopen_s(&rep, "smoke_test_result.txt", "w");
@@ -246,7 +240,7 @@ int uiAppRunSmokeTest(void) {
         fprintf(rep, "%s", backendReport);
         fprintf(rep, "GL_VENDOR: %s\n", glVendor);
         fprintf(rep, "GL_RENDERER: %s\n", glRenderer);
-        fprintf(rep, "gpu_discrete_nvidia: %s\n", gpuOk ? "PASS" : "FAIL");
+        fprintf(rep, "gpu_integrated_default: %s\n", gpuOk ? "PASS" : "FAIL");
         fprintf(rep, "embedded_1to1_rubik_fonts_8slots: %s\n", fontsOk ? "PASS" : "FAIL");
         fprintf(rep, "text_fit_utf8_ellipsis: %s\n", fitOk ? "PASS" : "FAIL");
         fprintf(rep, "search_unfocused_initially: %s\n", noCaretInitiallyOk ? "PASS" : "FAIL");
@@ -262,6 +256,8 @@ int uiAppRunSmokeTest(void) {
         fprintf(rep, "stress_5000_virtual_search_scroll_resize: %s (5000 items, scrollY=%.1f, %.1f ms)\n",
                 (load5kOk && search5kOk && scroll5kOk && resizeMinOk && resizeMaxOk) ? "PASS" : "FAIL",
                 state->scrollY, loadMs);
+        fprintf(rep, "idle_zero_fps_ready: %s (frames=%llu)\n",
+                idleOk ? "PASS" : "FAIL", (unsigned long long)state->renderedFrameCount);
         fprintf(rep, "clay_zero_errors: %s (%s)\n", clayOk ? "PASS" : "FAIL", state->lastClayError);
         fprintf(rep, "OVERALL: %s\n", allPassed ? "PASS" : "FAIL");
         fclose(rep);

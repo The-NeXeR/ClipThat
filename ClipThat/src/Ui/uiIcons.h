@@ -7,4 +7,4 @@
 void uiDrawIcon(UiIconType icon, Rectangle bounds, Color color);
 void uiDrawSearchIconAnimated(Rectangle bounds, Color color, float animT);
 
-#endif /* UI_ICONS_H */
+#endif

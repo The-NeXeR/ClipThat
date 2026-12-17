@@ -12,7 +12,8 @@ void uiBuildEntriesList(UiState* state);
 void uiBuildFooter(UiState* state);
 
 void uiInputAnimate(UiState* state, float dt);
-void uiInputUpdate(UiState* state);
+bool uiInputUpdate(UiState* state, float dt);
+bool uiInputHasFastAnimations(const UiState* state);
 void uiAppCommitPendingDelete(UiState* state);
 
-#endif /* UI_SECTIONS_H */
+#endif

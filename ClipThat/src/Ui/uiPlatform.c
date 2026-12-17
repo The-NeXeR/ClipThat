@@ -27,6 +27,8 @@
 static void (*gCloseCallback)(void) = NULL;
 static bool gKeyPrev[256] = { 0 };
 static bool gKeyJustPressed[256] = { 0 };
+static bool gAnyKeyJustPressed = false;
+static bool gPaintDirty = false;
 
 static LRESULT CALLBACK UiPlatformSubclassProc(
     HWND hwnd, UINT message, WPARAM wParam, LPARAM lParam,
@@ -34,7 +36,16 @@ static LRESULT CALLBACK UiPlatformSubclassProc(
 ) {
     (void)subclassId;
     (void)refData;
-    if (message == WM_CLOSE) {
+    switch (message) {
+    case WM_PAINT:
+    case WM_SIZE:
+    case WM_DISPLAYCHANGE:
+    case WM_DPICHANGED:
+    case WM_ACTIVATE:
+    case WM_MOUSELEAVE:
+        gPaintDirty = true;
+        break;
+    case WM_CLOSE:
         if (gCloseCallback != NULL) {
             gCloseCallback();
         }
@@ -51,7 +62,7 @@ void uiPlatformEnableDpiAwareness(void) {
     if (user32 != NULL) {
         typedef BOOL(WINAPI* SetDpiCtxFn)(HANDLE);
         SetDpiCtxFn fn = (SetDpiCtxFn)(void*)GetProcAddress(user32, "SetProcessDpiAwarenessContext");
-        if (fn != NULL && fn((HANDLE)(intptr_t)-4)) { /* DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2 */
+        if (fn != NULL && fn((HANDLE)(intptr_t)-4)) {
             return;
         }
     }
@@ -80,13 +91,11 @@ void uiPlatformAttachWindow(void* nativeHwnd, void (*onCloseRequest)(void)) {
     if (hwnd == NULL) { return; }
     gCloseCallback = onCloseRequest;
 
-    /* Hide from taskbar / Alt-Tab as a clean utility overlay */
     LONG_PTR exStyle = GetWindowLongPtrW(hwnd, GWL_EXSTYLE);
     exStyle |= WS_EX_TOOLWINDOW;
     exStyle &= ~((LONG_PTR)WS_EX_APPWINDOW);
     SetWindowLongPtrW(hwnd, GWL_EXSTYLE, exStyle);
 
-    /* Enforce razor-sharp 0px straight corners on Windows 11 */
     DWORD cornerPref = DWMWCP_DONOTROUND;
     DwmSetWindowAttribute(hwnd, DWMWA_WINDOW_CORNER_PREFERENCE, &cornerPref, sizeof(cornerPref));
 
@@ -118,6 +127,7 @@ void uiPlatformShowAndFocus(void* nativeHwnd, int width, int height) {
     }
     SetForegroundWindow(hwnd);
     SetActiveWindow(hwnd);
+    gPaintDirty = true;
 }
 
 void uiPlatformHide(void* nativeHwnd) {
@@ -162,14 +172,32 @@ void uiPlatformResetKeyEdgeState(void) {
         gKeyPrev[vk] = (GetAsyncKeyState(vk) & 0x8000) != 0;
         gKeyJustPressed[vk] = false;
     }
+    gAnyKeyJustPressed = false;
 }
 
 void uiPlatformPollKeyboard(void) {
+    gAnyKeyJustPressed = false;
     for (int vk = 8; vk < 255; vk++) {
         bool down = (GetAsyncKeyState(vk) & 0x8000) != 0;
-        gKeyJustPressed[vk] = down && !gKeyPrev[vk];
+        bool justDown = down && !gKeyPrev[vk];
+        gKeyJustPressed[vk] = justDown;
+        if (justDown) { gAnyKeyJustPressed = true; }
         gKeyPrev[vk] = down;
     }
+}
+
+bool uiPlatformAnyKeyJustPressed(void) {
+    return gAnyKeyJustPressed;
+}
+
+bool uiPlatformConsumePaintDirty(void) {
+    bool dirty = gPaintDirty;
+    gPaintDirty = false;
+    return dirty;
+}
+
+void uiPlatformWaitForEvents(unsigned int timeoutMs) {
+    MsgWaitForMultipleObjects(0, NULL, FALSE, (DWORD)timeoutMs, QS_ALLINPUT);
 }
 
 bool uiPlatformIsVkJustPressed(unsigned int vk) {
@@ -569,7 +597,6 @@ bool uiPlatformRunBackendSelfTest(char* reportBuf, size_t reportBufSize) {
         } \
     } while (0)
 
-    /* 1. Embedded fonts RCDATA validation */
     const unsigned char* regBytes = NULL;
     const unsigned char* medBytes = NULL;
     int regSz = 0, medSz = 0;
@@ -578,7 +605,6 @@ bool uiPlatformRunBackendSelfTest(char* reportBuf, size_t reportBufSize) {
     allOk &= (embRegOk && embMedOk);
     APPEND_LINE("embedded_rubik_rcdata: %s (reg=%dB med=%dB)", (embRegOk && embMedOk) ? "PASS" : "FAIL", regSz, medSz);
 
-    /* 2. history.c exhaustive + 2,000-entry load test */
     ClipboardEntry* h = NULL;
     bool hNullReject = (historyAdd(NULL, L"a") == NULL && historyAdd(&h, NULL) == NULL && historyAdd(&h, L"") == NULL);
     ClipboardEntry* e1 = historyAdd(&h, L"first\nentry");
@@ -623,7 +649,6 @@ bool uiPlatformRunBackendSelfTest(char* reportBuf, size_t reportBufSize) {
     allOk &= hFinalOk;
     APPEND_LINE("backend_history_2000load: %s (pins=%d unpins=%d order=%d)", hFinalOk ? "PASS" : "FAIL", pinAfterLim, unpinAfterLim, orderOk ? 1 : 0);
 
-    /* 3. database.c isolated temp DB CRUD + 2,000-row stress test */
     wchar_t tempDir[MAX_PATH] = { 0 };
     wchar_t tempDb[MAX_PATH] = { 0 };
     GetTempPathW(MAX_PATH, tempDir);
@@ -652,9 +677,8 @@ bool uiPlatformRunBackendSelfTest(char* reportBuf, size_t reportBufSize) {
         historyClear(&srch);
 
         bool delOk = databaseDeleteEntry(db, L"alpha snippet") && (databaseCountH(db) == 2);
-        bool flushOk = databaseFlushH(db) && (databaseCountH(db) == 1); /* pinned stays */
+        bool flushOk = databaseFlushH(db) && (databaseCountH(db) == 1);
 
-        /* High-load 2,000-row upsert & prune */
         for (int i = 0; i < 2000; i++) {
             wchar_t rowTxt[96];
             swprintf_s(rowTxt, 96, L"db_load_row_%04d_payload_verify", i);
@@ -673,7 +697,6 @@ bool uiPlatformRunBackendSelfTest(char* reportBuf, size_t reportBufSize) {
     allOk &= (dbCreateOk && dbCrudOk);
     APPEND_LINE("backend_database_2000load: %s (count=%d)", (dbCreateOk && dbCrudOk) ? "PASS" : "FAIL", dbStressCount);
 
-    /* 4. settings.c shortcut & key formatter checks (RAM-only, restores originals) */
     const Settings* s = settingsGet();
     ShortcutBinding origPaste = s->shortcutPaste;
     ShortcutBinding origPlain = s->shortcutPlainPaste;
@@ -702,7 +725,6 @@ bool uiPlatformRunBackendSelfTest(char* reportBuf, size_t reportBufSize) {
     allOk &= settingsOk;
     APPEND_LINE("backend_settings_shortcuts: %s", settingsOk ? "PASS" : "FAIL");
 
-    /* 5. clipboard pause toggle + uiPlatform item classification & comma format */
     bool origPause = clipboardPauseStatus();
     clipboardPause(!origPause);
     bool pauseToggleOk = (clipboardPauseStatus() == !origPause);
@@ -712,7 +734,6 @@ bool uiPlatformRunBackendSelfTest(char* reportBuf, size_t reportBufSize) {
     uiPlatformFormatWithCommas(1234567, commaBuf, sizeof(commaBuf));
     bool commaOk = (strcmp(commaBuf, "1,234,567") == 0);
 
-    /* Giant 10,000-char entry + type classification */
     wchar_t giant[10010];
     for (int i = 0; i < 10005; i++) giant[i] = L'x';
     giant[10005] = L'\0';
@@ -738,7 +759,6 @@ bool uiPlatformRunBackendSelfTest(char* reportBuf, size_t reportBufSize) {
     allOk &= (pauseToggleOk && commaOk && classifyOk);
     APPEND_LINE("backend_classify_pause_comma: %s", (pauseToggleOk && commaOk && classifyOk) ? "PASS" : "FAIL");
 
-    /* 6. Auto-updater parsing, trust validation, CLI flag, PE validation & isolated atomic swap */
     UpdaterVersion v1 = { 0 }, v2 = { 0 }, v3 = { 0 }, v4 = { 0 };
     bool verParseOk = updaterParseVersion("v1.3.0", &v1) && (v1.major == 1 && v1.minor == 3 && v1.patch == 0) &&
                       updaterParseVersion("Ver1.2.1", &v2) && (v2.major == 1 && v2.minor == 2 && v2.patch == 1) &&

@@ -118,9 +118,6 @@ bool updaterIsTrustedUrl(const char* url) {
            hostMatchesDomainOrSubdomain(hostStart, hostLen, "githubusercontent.com");
 }
 
-/* -------------------------------------------------------------------------
- * Minimal nesting-aware JSON cursor for GitHub Releases API payloads
- * ------------------------------------------------------------------------- */
 typedef struct JsonCursor {
     const char* p;
     const char* end;
@@ -821,7 +818,6 @@ bool updaterCheckAndApply(void (*releaseSingleInstance)(void), bool (*reacquireS
         return false;
     }
 
-    /* Check directory writeability before downloading the installer binary */
     HANDLE hNew = CreateFileW(newPath, GENERIC_WRITE, 0, NULL, CREATE_ALWAYS, FILE_ATTRIBUTE_NORMAL, NULL);
     if (hNew == INVALID_HANDLE_VALUE) {
         return false;
@@ -852,7 +848,7 @@ bool updaterCheckAndApply(void (*releaseSingleInstance)(void), bool (*reacquireS
     si.cb = sizeof(si);
 
     if (!CreateProcessW(exePath, cmdLine, NULL, NULL, FALSE, 0, NULL, NULL, &si, &pi)) {
-        /* Roll back to original binary so the user is never left broken */
+
         MoveFileExW(oldPath, exePath, MOVEFILE_REPLACE_EXISTING);
         DeleteFileW(newPath);
         if (reacquireSingleInstance != NULL) {

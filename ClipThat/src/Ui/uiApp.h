@@ -15,11 +15,10 @@ bool uiAppIsVisible(void);
 void uiAppTick(void);
 void uiAppShutdown(void);
 
-/* Shared helpers for uiSmokeTest.c */
 struct UiState* uiAppGetState(void);
 const struct UiFonts* uiAppGetFonts(void);
 void uiAppRenderTestFrame(float simMouseX, float simMouseY, float fixedDt);
 
 int uiAppRunSmokeTest(void);
 
-#endif /* UI_APP_H */
+#endif

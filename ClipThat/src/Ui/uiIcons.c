@@ -1,7 +1,6 @@
 #include "uiIcons.h"
 #include <math.h>
 
-/* Map normalized 0..24 viewBox coordinates into target pixel Rectangle */
 static Vector2 pt(Rectangle r, float vx, float vy) {
     return (Vector2){
         r.x + (vx / 24.0f) * r.width,
@@ -24,7 +23,6 @@ void uiDrawSearchIconAnimated(Rectangle bounds, Color color, float animT) {
     float h = bounds.height * scale;
     Rectangle sb = { cx - w * 0.5f, cy - h * 0.5f, w, h };
 
-    /* Subtle -15 deg counterclockwise tilt when search is focused */
     float angle = -0.26f * animT;
     float cs = cosf(angle);
     float sn = sinf(angle);

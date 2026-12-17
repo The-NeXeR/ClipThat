@@ -42,7 +42,6 @@ void uiRebuildItems(UiState* state) {
     const struct ClipboardEntry* srcHead =
         (!state->smokeTestMode && state->allDbEntries != NULL) ? state->allDbEntries : state->ramHead;
 
-    /* Pre-convert search query once so 5,000+ entries filter in <1ms */
     wchar_t wQuery[SEARCH_QUERY_MAX];
     wQuery[0] = L'\0';
     if (state->searchUtf8[0] != '\0') {
@@ -64,7 +63,7 @@ void uiRebuildItems(UiState* state) {
             }
         }
         else if (state->activeTab == UI_TAB_ALL) {
-            /* Keep accurate pinned total if we still want it when searching; otherwise skipped */
+
         }
         cur = uiPlatformNextEntry(cur);
     }
