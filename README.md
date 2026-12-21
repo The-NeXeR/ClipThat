@@ -1,59 +1,60 @@
 # ClipThat
 
-A lightweight clipboard manager for Windows, written in C with Win32 and SQLite3.
+A fast, minimal clipboard manager for Windows written in C.
 
-ClipThat runs in the system tray and saves your clipboard history so you can access old entries whenever you need them.
+ClipThat sits quietly in your system tray, saves what you copy to a local SQLite database, and opens a clean GPU-rendered popup when you press your hotkey. It defaults to your integrated GPU and sleeps at 0 FPS when idle so it stays out of the way.
 
 ## Features
 
-- Clipboard history
-- Duplicate detection
-- Most Recently Used (MRU) ordering
-- Configurable history limit
-- System tray support
-- Global hotkey: `Ctrl + Alt + H`
-- Double-click an entry to restore and paste it
-- SQLite persistence
-- UTF-16 clipboard support
-- No external runtime dependencies
-- Settings (custom hotkeys and more)
-- Search through your copied texts
+- Persistent clipboard history backed by SQLite (saved as you copy, with duplicate detection and MRU ordering)
+- Instant search and filter tabs (`All`, `Pinned`, `Text`, `Images`, `Files`)
+- Pin important snippets so they stay at the top and survive history wipes
+- Single-click or keyboard paste (`Enter`, `Shift + Enter`, `Alt + 1..9`)
+- Hover actions for quick pinning and animated deletion
+- Pause/resume capture and clear unpinned history from the system tray
+- Configurable hotkeys, limits, startup behavior, and auto-update via `settings.ini`
+- Embedded Rubik font bundled inside the executable (no extra runtime files)
+- Silent startup auto-updater powered by GitHub Releases with a tray notification after updating
 
-## How It Works
+## Tech Stack
 
-ClipThat uses the Windows Clipboard Listener API to detect clipboard changes.
+- **Language:** C11
+- **Platform:** Win32 API (clipboard listener, global hotkeys, system tray, startup registry, WinHTTP)
+- **UI Layout:** Clay v0.14
+- **Rendering:** Raylib 5.5 (OpenGL 3.3, Per-Monitor DPI aware)
+- **Storage:** SQLite3 (bundled amalgamation)
+- **Build:** CMake
 
-While the program is running, clipboard entries are kept in memory using a linked list. The history is displayed through the history window.
+## Usage & Shortcuts
 
-When ClipThat closes, the current history is saved to the SQLite database. When the program starts again, the saved history is loaded back into memory.
+Press `Ctrl + Alt + H` to toggle the clipboard history popup (or right-click the ClipThat tray icon to open history, pause/resume capture, clear unpinned entries, or exit).
 
-## Database
+Inside the popup:
 
-The database is created automatically when ClipThat starts.
+| Action | Shortcut / Input |
+| --- | --- |
+| Paste selected entry | Click or `Enter` |
+| Paste as plain text | `Shift + Enter` |
+| Pin / unpin entry | `Ctrl + P` or right-click |
+| Delete entry | `Del` |
+| Quick paste slot 1–9 | `Alt + 1` .. `Alt + 9` |
+| Focus search | `/` or click search bar |
+| Clear search / close | `Esc` |
 
-It is stored in:
+*Paste, plain paste, pin, delete, and the global toggle hotkey can all be changed in `settings.ini`.*
+
+## Data & Settings
+
+ClipThat stores its files automatically under:
 
 ```text
 %LOCALAPPDATA%\ClipThat\
 ```
 
-The database file is:
+- `clipThat.db` — clipboard history database
+- `settings.ini` — history limits (`ramHistoryCount`, `dbHistoryCount`, `searchResultLimit`, `maxEntryChars`), `startWithWindows`, `autoUpdate`, global hotkey, and popup shortcuts
 
-```text
-clipThat.db
-```
-
-## Hotkey Usage
-
-You can press:
-
-```text
-Ctrl + Alt + H
-```
-
-to open the clipboard history.
-
-You can also right-click the ClipThat icon in the system tray. The menu lets you open the history or exit the application.
+Restart ClipThat after editing `settings.ini` for changes to take effect.
 
 ## Building
 
@@ -61,11 +62,10 @@ You can also right-click the ClipThat icon in the system tray. The menu lets you
 
 - Windows
 - CMake 3.15 or newer
-- A C compiler with the Windows SDK - for example Visual Studio with the **Desktop development with C++** workload, or MinGW-w64
+- Git (CMake fetches Raylib 5.5 and Clay v0.14 automatically)
+- A C compiler with the Windows SDK (for example, Visual Studio with the **Desktop development with C++** workload)
 
-Even though ClipThat is written in C, the **Desktop development with C++** workload is required when building with Visual Studio because it includes the Windows development tools and SDK needed to build the project.
-
-### Build steps
+### Build Steps
 
 From the `ClipThat` folder:
 
@@ -74,12 +74,12 @@ cmake -S . -B build
 cmake --build build --config Release
 ```
 
-The finished executable is written to `build\Release\ClipThat.exe`.
+The executable is written to `build\Release\ClipThat.exe`.
 
-You can also open the `ClipThat` folder directly in Visual Studio (**File > Open > Folder**) and it will pick up the `CMakeLists.txt` automatically.
+You can also open the `ClipThat` folder directly in Visual Studio (**File > Open > Folder**) and it will pick up `CMakeLists.txt` automatically.
 
 ## License
 
 This project is licensed under the MIT License.
 
-SQLite is separately released into the public domain.
+SQLite is released into the public domain. The bundled Rubik font is licensed under the SIL Open Font License (`ClipThat/resources/fonts/OFL.txt`).
