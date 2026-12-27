@@ -69,7 +69,7 @@ static void handleWindowDragAndResize(UiState* state, Vector2 m) {
                 uiPlatformGetWindowRect(state->rlHwnd, &state->dragStartWinX, &state->dragStartWinY,
                                         &state->dragStartWinW, &state->dragStartWinH);
             }
-            else if (m.y >= 0.0f && m.y <= (float)UI_TITLE_H) {
+            else if (!state->qrModalOpen && m.y >= 0.0f && m.y <= (float)UI_TITLE_H) {
                 state->draggingWindow = true;
                 uiPlatformGetCursorScreenPos(&state->dragStartCursorX, &state->dragStartCursorY);
                 uiPlatformGetWindowRect(state->rlHwnd, &state->dragStartWinX, &state->dragStartWinY,
@@ -121,12 +121,18 @@ void uiInputAnimate(UiState* state, float dt) {
     state->caretPhase += dt;
 
     float aAlpha = 1.0f - expf(-18.0f * dt);
-    for (int b = 0; b < 2; b++) {
+    for (int b = 0; b < 3; b++) {
         float target = (state->hoveredActionBtn == b) ? 1.0f : 0.0f;
         state->actionHoverAnim[b] += (target - state->actionHoverAnim[b]) * aAlpha;
         if (fabsf(target - state->actionHoverAnim[b]) < 0.005f) {
             state->actionHoverAnim[b] = target;
         }
+    }
+
+    float qrTarget = state->qrModalOpen ? 1.0f : 0.0f;
+    state->qrModalAnim += (qrTarget - state->qrModalAnim) * (1.0f - expf(-18.0f * dt));
+    if (fabsf(qrTarget - state->qrModalAnim) < 0.005f) {
+        state->qrModalAnim = qrTarget;
     }
 
     float tTarget = (state->hoveredActionBtn >= 0 && state->tooltipText[0] != '\0') ? 1.0f : 0.0f;
@@ -207,10 +213,11 @@ bool uiInputHasFastAnimations(const UiState* state) {
     if (state == NULL) { return false; }
     float searchTarget = state->searchFocused ? 1.0f : 0.0f;
     if (fabsf(searchTarget - state->searchFocusAnim) > 0.005f) { return true; }
-    for (int b = 0; b < 2; b++) {
+    for (int b = 0; b < 3; b++) {
         float target = (state->hoveredActionBtn == b) ? 1.0f : 0.0f;
         if (fabsf(target - state->actionHoverAnim[b]) > 0.005f) { return true; }
     }
+    if (fabsf((state->qrModalOpen ? 1.0f : 0.0f) - state->qrModalAnim) > 0.005f) { return true; }
     float tTarget = (state->hoveredActionBtn >= 0 && state->tooltipText[0] != '\0') ? 1.0f : 0.0f;
     if (fabsf(tTarget - state->tooltipAnim) > 0.005f) { return true; }
     if (state->deleteActive) { return true; }
@@ -222,6 +229,7 @@ bool uiInputHasFastAnimations(const UiState* state) {
 bool uiInputUpdate(UiState* state, float dt) {
     if (state == NULL) { return false; }
 
+    state->suppressClicksThisFrame = false;
     uiPlatformPollKeyboard();
 
     Vector2 m = GetMousePosition();
@@ -238,14 +246,32 @@ bool uiInputUpdate(UiState* state, float dt) {
 
     bool wasDragging = state->draggingWindow || state->resizingWindow || state->draggingScrollbar;
     handleWindowDragAndResize(state, m);
-    handleScrollbarAndWheel(state, m);
+    if (!state->qrModalOpen) {
+        handleScrollbarAndWheel(state, m);
+    }
     if (wasDragging || state->draggingWindow || state->resizingWindow || state->draggingScrollbar) {
         inputActive = true;
     }
-    if (GetMouseWheelMove() != 0.0f) {
+    if (!state->qrModalOpen && GetMouseWheelMove() != 0.0f) {
         inputActive = true;
     }
     uiInputAnimate(state, dt);
+
+    unsigned int mods = uiPlatformGetModifiers();
+    if (state->qrModalOpen) {
+        if (IsKeyPressed(KEY_ESCAPE) || (mods == CLIP_MOD_CONTROL && uiPlatformIsVkJustPressed('Q'))) {
+            state->qrModalOpen = false;
+            state->qrCloseHovered = false;
+            return true;
+        }
+        if (!state->resizingWindow && !state->draggingWindow) {
+            if (uiQrModalHandleInput(state, m.x, m.y)) {
+                inputActive = true;
+            }
+        }
+        while (GetCharPressed() > 0) {}
+        return inputActive;
+    }
 
     if (IsMouseButtonPressed(MOUSE_BUTTON_LEFT) && !state->resizingWindow) {
         bool inSearchBar = (m.y >= (float)UI_TITLE_H && m.y <= (float)(UI_TITLE_H + UI_SEARCH_H) &&
@@ -257,7 +283,6 @@ bool uiInputUpdate(UiState* state, float dt) {
         inputActive = true;
     }
 
-    unsigned int mods = uiPlatformGetModifiers();
     bool searchChanged = false;
 
     if ((mods & (CLIP_MOD_CONTROL | CLIP_MOD_ALT | CLIP_MOD_WIN)) == 0) {
@@ -386,6 +411,14 @@ bool uiInputUpdate(UiState* state, float dt) {
                     return true;
                 }
             }
+        }
+    }
+
+    if (mods == CLIP_MOD_CONTROL && uiPlatformIsVkJustPressed('Q')) {
+        if (state->selectedIndex >= 0 && state->selectedIndex < state->itemCount) {
+            state->pendingAction = UI_ACT_SHOW_QR;
+            state->pendingActionIndex = state->selectedIndex;
+            return true;
         }
     }
 

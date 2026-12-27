@@ -6,6 +6,7 @@
 #include <stdint.h>
 #include "clay.h"
 #include "config.h"
+#include "qrCode.h"
 
 struct ClipboardEntry;
 
@@ -20,6 +21,7 @@ typedef enum UiFilterTab {
 typedef enum UiIconType {
     UI_ICON_SEARCH = 0,
     UI_ICON_PIN,
+    UI_ICON_QR,
     UI_ICON_TRASH,
     UI_ICON_TACK_CORNER,
     UI_ICON_KEY_ENTER,
@@ -68,14 +70,16 @@ typedef struct UiDisplayItem {
     unsigned char colorG;
     unsigned char colorB;
     int slotNumber;
+    int utf8Bytes;
+    bool qrSupported;
 } UiDisplayItem;
 
 typedef enum UiActionRequest {
     UI_ACT_NONE = 0,
     UI_ACT_PASTE,
     UI_ACT_PLAIN_PASTE,
-    UI_ACT_COPY,
     UI_ACT_TOGGLE_PIN,
+    UI_ACT_SHOW_QR,
     UI_ACT_DELETE,
     UI_ACT_HIDE
 } UiActionRequest;
@@ -105,7 +109,7 @@ typedef struct UiState {
 
     int hoveredActionBtn;
     int hoveredActionRow;
-    float actionHoverAnim[2];
+    float actionHoverAnim[3];
     float tooltipAnim;
     char tooltipText[32];
     float tooltipAnchorX;
@@ -120,6 +124,14 @@ typedef struct UiState {
     float deleteToastTimer;
     float deleteToastAnim;
     char deleteToastText[72];
+
+    bool qrModalOpen;
+    float qrModalAnim;
+    bool qrCloseHovered;
+    bool suppressClicksThisFrame;
+    QrCodeMatrix qrMatrix;
+    char qrPreviewText[160];
+    char qrMetaText[96];
 
     bool inFrame;
     bool deferredRefreshPending;
@@ -145,7 +157,6 @@ typedef struct UiState {
 
     const struct ClipboardEntry* ramHead;
     struct ClipboardEntry* allDbEntries;
-    struct ClipboardEntry* dbSearchResults;
 
     void* rlHwnd;
     void* pasteTargetHwnd;

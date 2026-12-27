@@ -5,6 +5,7 @@
 #include "uiRenderer.h"
 #include "uiSections.h"
 #include "settings.h"
+#include "qrCode.h"
 #include "raylib.h"
 #include <stdio.h>
 #include <stdlib.h>
@@ -124,9 +125,6 @@ static void executePendingAction(UiState* state) {
         uiPlatformPasteEntry(state->rlHwnd, state->pasteTargetHwnd, targetEntry, true);
         state->visible = false;
         break;
-    case UI_ACT_COPY:
-        uiPlatformCopyToClipboard(state->rlHwnd, targetEntry, false);
-        break;
     case UI_ACT_TOGGLE_PIN: {
         bool nextPin = !state->items[idx].pinned;
         if (state->smokeTestMode) {
@@ -136,6 +134,30 @@ static void executePendingAction(UiState* state) {
         else {
             uiPlatformTogglePin(targetEntry, nextPin);
         }
+        break;
+    }
+    case UI_ACT_SHOW_QR: {
+        char utf8Buf[QR_MAX_UTF8_BYTES + 1];
+        size_t utf8Len = 0;
+        if (!uiPlatformEntryToUtf8(targetEntry, utf8Buf, sizeof(utf8Buf), &utf8Len) ||
+            !qrCodeGetOrGenerateUtf8(utf8Buf, utf8Len, &state->qrMatrix)) {
+            _snprintf_s(state->deleteToastText, sizeof(state->deleteToastText), _TRUNCATE, "Too large for QR (max 2,953 B)");
+            state->deleteToastTimer = 1.6f;
+            break;
+        }
+        _snprintf_s(state->qrPreviewText, sizeof(state->qrPreviewText), _TRUNCATE, "%s", state->items[idx].title);
+        _snprintf_s(state->qrMetaText, sizeof(state->qrMetaText), _TRUNCATE,
+            "QR v%d \xC2\xB7 %d B%s%s",
+            state->qrMatrix.version,
+            state->qrMatrix.utf8Bytes,
+            state->qrMatrix.hasNonAscii ? " \xC2\xB7 UTF-8" : "",
+            state->qrMatrix.isDense ? " \xC2\xB7 Dense" : "");
+        state->qrModalOpen = true;
+        state->qrCloseHovered = false;
+        state->hoveredActionBtn = -1;
+        state->hoveredActionRow = -1;
+        state->tooltipAnim = 0.0f;
+        state->tooltipText[0] = '\0';
         break;
     }
     case UI_ACT_DELETE:
@@ -272,6 +294,9 @@ void uiAppShow(const struct ClipboardEntry* head, void* targetHwnd) {
     gState.deleteToastTimer = 0.0f;
     gState.deleteToastAnim = 0.0f;
     gState.deleteToastText[0] = '\0';
+    gState.qrModalOpen = false;
+    gState.qrModalAnim = 0.0f;
+    gState.qrCloseHovered = false;
     gState.activeTab = UI_TAB_ALL;
     gState.selectedIndex = 0;
     gState.scrollY = 0.0f;
@@ -297,6 +322,9 @@ void uiAppHide(void) {
     gState.searchFocusAnim = 0.0f;
     gState.hoveredActionBtn = -1;
     gState.tooltipAnim = 0.0f;
+    gState.qrModalOpen = false;
+    gState.qrModalAnim = 0.0f;
+    gState.qrCloseHovered = false;
     gState.draggingWindow = false;
     gState.resizingWindow = false;
     gState.draggingScrollbar = false;
@@ -393,7 +421,6 @@ void uiAppShutdown(void) {
     }
     uiAppCommitPendingDelete(&gState);
     uiPlatformClearEntryList(&gState.allDbEntries);
-    uiPlatformClearEntryList(&gState.dbSearchResults);
     free(gState.items);
     gState.items = NULL;
     gState.itemCount = 0;
@@ -403,6 +430,7 @@ void uiAppShutdown(void) {
     gState.clayArenaMem = NULL;
 
     uiRendererUnloadFonts(&gFonts);
+    qrCodeCacheClear();
     if (IsWindowReady()) {
         CloseWindow();
     }

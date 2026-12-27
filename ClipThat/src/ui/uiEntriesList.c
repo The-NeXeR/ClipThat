@@ -97,9 +97,9 @@ void uiRebuildItems(UiState* state) {
     }
 }
 
-static bool renderActionBox(UiState* state, int rowIdx, int btnSlot, UiIconType icon, UiActionRequest act, const char* tooltip) {
+static bool renderActionBox(UiState* state, int rowIdx, int btnSlot, UiIconType icon, UiActionRequest act, bool enabled, const char* tooltip) {
     Clay_ElementId actId = CLAY_IDI("RowAction", (uint32_t)(rowIdx * 8 + btnSlot));
-    bool overBtn = Clay_PointerOver(actId);
+    bool overBtn = !state->qrModalOpen && !state->suppressClicksThisFrame && Clay_PointerOver(actId);
     bool clicked = false;
 
     if (overBtn) {
@@ -123,21 +123,25 @@ static bool renderActionBox(UiState* state, int rowIdx, int btnSlot, UiIconType 
     Clay_Color hoverBrd = (act == UI_ACT_DELETE) ? UI_COL_DELETE_HOVER_BORDER : UI_COL_ACTION_HOVER_BORDER;
     Clay_Color hoverIco = (act == UI_ACT_DELETE) ? UI_COL_DELETE_HOVER_ICON : UI_COL_ACTION_HOVER_ICON;
 
-    Clay_Color bg = uiLerpColor(UI_COL_ACTION_BG, hoverBg, t);
-    Clay_Color brd = uiLerpColor(UI_COL_ACTION_BORDER, hoverBrd, t);
-    Clay_Color icoCol = uiLerpColor(UI_COL_ACTION_ICON, hoverIco, t);
+    Clay_Color bg = enabled ? uiLerpColor(UI_COL_ACTION_BG, hoverBg, t) : UI_COL_ACTION_BG;
+    Clay_Color brd = enabled ? uiLerpColor(UI_COL_ACTION_BORDER, hoverBrd, t) : UI_COL_ACTION_BORDER;
+    Clay_Color baseIco = enabled ? UI_COL_ACTION_ICON : (Clay_Color){ 68, 68, 76, 255 };
+    Clay_Color icoCol = enabled ? uiLerpColor(baseIco, hoverIco, t) : baseIco;
 
     UiCustomElement* ce = uiAllocCustom(state);
     if (ce != NULL) {
         ce->type = UI_CUSTOM_ICON;
         ce->icon = icon;
-        ce->iconSize = 13.0f + 1.5f * t;
+        ce->iconSize = enabled ? (13.0f + 1.5f * t) : 13.0f;
         ce->color = icoCol;
     }
 
-    if (overBtn && IsMouseButtonPressed(MOUSE_BUTTON_LEFT)) {
+    if (enabled && overBtn && IsMouseButtonPressed(MOUSE_BUTTON_LEFT)) {
         state->pendingAction = act;
         state->pendingActionIndex = rowIdx;
+        clicked = true;
+    }
+    else if (!enabled && overBtn && IsMouseButtonPressed(MOUSE_BUTTON_LEFT)) {
         clicked = true;
     }
 
@@ -165,9 +169,9 @@ static void renderEntryRow(UiState* state, int idx) {
     float rowH = isDeleting ? fmaxf(1.0f, (float)UI_ROW_H - roundf((float)UI_ROW_H * delEase)) : (float)UI_ROW_H;
 
     bool overRow = false;
-    if (!isDeleting) {
+    if (!isDeleting && !state->qrModalOpen && !state->suppressClicksThisFrame) {
         overRow = Clay_PointerOver(rowId);
-        for (int b = 0; b < 2 && !overRow; b++) {
+        for (int b = 0; b < 3 && !overRow; b++) {
             if (Clay_PointerOver(CLAY_IDI("RowAction", (uint32_t)(idx * 8 + b)))) {
                 overRow = true;
             }
@@ -183,7 +187,7 @@ static void renderEntryRow(UiState* state, int idx) {
     bool isActive = !isDeleting && (overRow || (state->selectedIndex == idx));
 
     float rowInnerW = (float)(state->windowW - 2 - UI_RAIL_W - 2 * UI_RAIL_PAD - 28);
-    float rightW = 8.0f + 16.0f + (isActive ? (2.0f * 26.0f + 1.0f * 4.0f + 8.0f) : 0.0f);
+    float rightW = 8.0f + 16.0f + (isActive ? (3.0f * 26.0f + 2.0f * 4.0f + 8.0f) : 0.0f);
     float textAvailW = rowInnerW - rightW - (item->isColor ? 18.0f : 0.0f);
     if (textAvailW < 40.0f) { textAvailW = 40.0f; }
 
@@ -323,8 +327,9 @@ static void renderEntryRow(UiState* state, int idx) {
                         .id = CLAY_IDI("RowActions", (uint32_t)idx),
                         .layout = { .childGap = 4, .childAlignment = { .y = CLAY_ALIGN_Y_CENTER } }
                     }) {
-                        actionClicked |= renderActionBox(state, idx, 0, UI_ICON_PIN,   UI_ACT_TOGGLE_PIN, item->pinned ? "Unpin" : "Pin");
-                        actionClicked |= renderActionBox(state, idx, 1, UI_ICON_TRASH, UI_ACT_DELETE, "Delete");
+                        actionClicked |= renderActionBox(state, idx, 0, UI_ICON_PIN,   UI_ACT_TOGGLE_PIN, true, item->pinned ? "Unpin" : "Pin");
+                        actionClicked |= renderActionBox(state, idx, 1, UI_ICON_QR,    UI_ACT_SHOW_QR,    item->qrSupported, item->qrSupported ? "QR code" : "Too large for QR");
+                        actionClicked |= renderActionBox(state, idx, 2, UI_ICON_TRASH, UI_ACT_DELETE,     true, "Delete");
                     }
                 }
 

@@ -39,6 +39,15 @@ static LRESULT CALLBACK MainWndProc(HWND hwnd, UINT message, WPARAM wParam, LPAR
 			lastForegroundWindow = GetForegroundWindow();
 			trayIconShowContextMenu(hwnd, clipboardPauseStatus());
 		}
+		else if (lParam == WM_LBUTTONUP) {
+			if (historyWindowIsVisible()) {
+				historyWindowHide();
+			}
+			else {
+				lastForegroundWindow = GetForegroundWindow();
+				historyWindowShow(head, lastForegroundWindow);
+			}
+		}
 		return 0;
 
 	case WM_HOTKEY:

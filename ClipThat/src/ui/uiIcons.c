@@ -66,6 +66,29 @@ void uiDrawIcon(UiIconType icon, Rectangle b, Color col) {
         seg(b, 12.0f, 14.5f, 12.0f, 21.0f, t, col);
         break;
 
+    case UI_ICON_QR: {
+        float st = fmaxf(1.1f, fminf(1.5f, b.width * 0.085f));
+        float q = (6.8f / 24.0f) * b.width;
+        Vector2 tl = pt(b, 3.8f, 3.8f);
+        Vector2 tr = pt(b, 13.4f, 3.8f);
+        Vector2 bl = pt(b, 3.8f, 13.4f);
+        DrawRectangleLinesEx((Rectangle){ tl.x, tl.y, q, q }, st, col);
+        DrawRectangleLinesEx((Rectangle){ tr.x, tr.y, q, q }, st, col);
+        DrawRectangleLinesEx((Rectangle){ bl.x, bl.y, q, q }, st, col);
+        float d = fmaxf(1.6f, (2.2f / 24.0f) * b.width);
+        Vector2 d1 = pt(b, 6.1f, 6.1f);
+        Vector2 d2 = pt(b, 15.7f, 6.1f);
+        Vector2 d3 = pt(b, 6.1f, 15.7f);
+        DrawRectangleRec((Rectangle){ d1.x, d1.y, d, d }, col);
+        DrawRectangleRec((Rectangle){ d2.x, d2.y, d, d }, col);
+        DrawRectangleRec((Rectangle){ d3.x, d3.y, d, d }, col);
+        seg(b, 14.0f, 14.0f, 14.0f, 17.4f, st, col);
+        seg(b, 14.0f, 20.0f, 17.4f, 20.0f, st, col);
+        seg(b, 17.2f, 14.0f, 20.2f, 14.0f, st, col);
+        seg(b, 20.0f, 16.8f, 20.0f, 20.2f, st, col);
+        break;
+    }
+
     case UI_ICON_TRASH:
         seg(b, 4.0f, 6.5f, 20.0f, 6.5f, t, col);
         seg(b, 9.0f, 6.5f, 9.0f, 4.0f, t, col);

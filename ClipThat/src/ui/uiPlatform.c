@@ -366,11 +366,45 @@ bool uiPlatformEntryMatchesUtf8(const struct ClipboardEntry* entry, const char* 
     return historyMatchesQuery(entry->text, wQuery);
 }
 
+bool uiPlatformEntryToUtf8(const struct ClipboardEntry* entry, char* outUtf8, size_t outBufSize, size_t* outUtf8Len) {
+    if (entry == NULL || entry->text == NULL || outUtf8 == NULL || outBufSize < 2) {
+        return false;
+    }
+    int srcLen = (entry->length > 0) ? (int)entry->length : (int)wcslen(entry->text);
+    if (srcLen <= 0 || srcLen > QR_MAX_UTF8_BYTES) {
+        return false;
+    }
+    int needed = WideCharToMultiByte(CP_UTF8, 0, entry->text, srcLen, NULL, 0, NULL, NULL);
+    if (needed <= 0 || (size_t)needed >= outBufSize) {
+        return false;
+    }
+    int written = WideCharToMultiByte(CP_UTF8, 0, entry->text, srcLen, outUtf8, (int)outBufSize - 1, NULL, NULL);
+    if (written <= 0) {
+        outUtf8[0] = '\0';
+        return false;
+    }
+    outUtf8[written] = '\0';
+    if (outUtf8Len != NULL) { *outUtf8Len = (size_t)written; }
+    return true;
+}
+
 void uiPlatformFillDisplayItem(const struct ClipboardEntry* entry, UiDisplayItem* outItem) {
     if (entry == NULL || outItem == NULL) { return; }
     memset(outItem, 0, sizeof(*outItem));
     outItem->source = entry;
     outItem->pinned = entry->pinned;
+
+    if (entry->text != NULL && entry->length > 0) {
+        if (entry->length > QR_MAX_UTF8_BYTES) {
+            outItem->utf8Bytes = QR_MAX_UTF8_BYTES + 1;
+            outItem->qrSupported = false;
+        }
+        else {
+            int needed = WideCharToMultiByte(CP_UTF8, 0, entry->text, (int)entry->length, NULL, 0, NULL, NULL);
+            outItem->utf8Bytes = (needed > 0) ? needed : 0;
+            outItem->qrSupported = (needed > 0 && needed <= QR_MAX_UTF8_BYTES);
+        }
+    }
 
     wchar_t previewWide[160];
     size_t dstIdx = 0;
@@ -418,25 +452,8 @@ bool uiPlatformLoadAllEntries(int maxCount, struct ClipboardEntry** outHead) {
     return sessionLoadAll(outHead, maxCount);
 }
 
-bool uiPlatformSearchDb(const char* queryUtf8, int maxResults, struct ClipboardEntry** outResults) {
-    if (queryUtf8 == NULL || queryUtf8[0] == '\0' || outResults == NULL) { return false; }
-    wchar_t wQuery[SEARCH_QUERY_MAX];
-    utf8ToWide(queryUtf8, wQuery, SEARCH_QUERY_MAX);
-    return sessionSearch(wQuery, maxResults, outResults);
-}
-
 void uiPlatformClearEntryList(struct ClipboardEntry** head) {
     historyClear(head);
-}
-
-bool uiPlatformEntryEqualsList(const struct ClipboardEntry* entry, const struct ClipboardEntry* listHead) {
-    if (entry == NULL || entry->text == NULL) { return false; }
-    for (const ClipboardEntry* curr = listHead; curr != NULL; curr = curr->next) {
-        if (curr->text != NULL && wcscmp(curr->text, entry->text) == 0) {
-            return true;
-        }
-    }
-    return false;
 }
 
 static wchar_t* dupWideLocal(const wchar_t* src) {
@@ -446,20 +463,6 @@ static wchar_t* dupWideLocal(const wchar_t* src) {
     if (copy == NULL) { return NULL; }
     wcscpy_s(copy, len + 1, src);
     return copy;
-}
-
-bool uiPlatformCopyToClipboard(void* ownerHwnd, const struct ClipboardEntry* entry, bool plainOnly) {
-    (void)plainOnly;
-    if (entry == NULL || entry->text == NULL) { return false; }
-    ClipboardEntry snapshot = *entry;
-    snapshot.text = dupWideLocal(entry->text);
-    if (snapshot.text == NULL) { return false; }
-    bool ok = clipboardSetText((HWND)ownerHwnd, snapshot.text);
-    if (ok) {
-        mainWindowEntry(&snapshot);
-    }
-    free(snapshot.text);
-    return ok;
 }
 
 void uiPlatformPasteEntry(void* ownerHwnd, void* targetHwnd, const struct ClipboardEntry* entry, bool plainOnly) {
@@ -585,6 +588,315 @@ void uiPlatformGetOpenGlRenderer(char* outRenderer, size_t outRendererSize, char
     if (outVendor && outVendorSize > 0) {
         _snprintf_s(outVendor, outVendorSize, _TRUNCATE, "%s", ven ? (const char*)ven : "(null)");
     }
+}
+
+static HDC gGlyphDc = NULL;
+static HBITMAP gGlyphBmp = NULL;
+static HBITMAP gGlyphOldBmp = NULL;
+static unsigned char* gGlyphBits = NULL;
+static const int G_GLYPH_DIB_SIZE = 64;
+
+static HDC gLineDc = NULL;
+static HBITMAP gLineBmp = NULL;
+static HBITMAP gLineOldBmp = NULL;
+static unsigned char* gLineBits = NULL;
+static const int G_LINE_DIB_W = 640;
+static const int G_LINE_DIB_H = 48;
+
+static bool ensureLineSurface(void) {
+    if (gLineDc != NULL && gLineBits != NULL) { return true; }
+    HDC screenDc = GetDC(NULL);
+    gLineDc = CreateCompatibleDC(screenDc);
+    ReleaseDC(NULL, screenDc);
+    if (gLineDc == NULL) { return false; }
+
+    BITMAPINFO bmi;
+    memset(&bmi, 0, sizeof(bmi));
+    bmi.bmiHeader.biSize = sizeof(BITMAPINFOHEADER);
+    bmi.bmiHeader.biWidth = G_LINE_DIB_W;
+    bmi.bmiHeader.biHeight = -G_LINE_DIB_H;
+    bmi.bmiHeader.biPlanes = 1;
+    bmi.bmiHeader.biBitCount = 32;
+    bmi.bmiHeader.biCompression = BI_RGB;
+
+    void* bits = NULL;
+    gLineBmp = CreateDIBSection(gLineDc, &bmi, DIB_RGB_COLORS, &bits, NULL, 0);
+    if (gLineBmp == NULL || bits == NULL) {
+        if (gLineBmp != NULL) { DeleteObject(gLineBmp); gLineBmp = NULL; }
+        DeleteDC(gLineDc);
+        gLineDc = NULL;
+        return false;
+    }
+    gLineBits = (unsigned char*)bits;
+    gLineOldBmp = (HBITMAP)SelectObject(gLineDc, gLineBmp);
+    return true;
+}
+
+static bool ensureGlyphSurface(void) {
+    if (gGlyphDc != NULL && gGlyphBits != NULL) { return true; }
+    HDC screenDc = GetDC(NULL);
+    gGlyphDc = CreateCompatibleDC(screenDc);
+    ReleaseDC(NULL, screenDc);
+    if (gGlyphDc == NULL) { return false; }
+
+    BITMAPINFO bmi;
+    memset(&bmi, 0, sizeof(bmi));
+    bmi.bmiHeader.biSize = sizeof(BITMAPINFOHEADER);
+    bmi.bmiHeader.biWidth = G_GLYPH_DIB_SIZE;
+    bmi.bmiHeader.biHeight = -G_GLYPH_DIB_SIZE;
+    bmi.bmiHeader.biPlanes = 1;
+    bmi.bmiHeader.biBitCount = 32;
+    bmi.bmiHeader.biCompression = BI_RGB;
+
+    void* bits = NULL;
+    gGlyphBmp = CreateDIBSection(gGlyphDc, &bmi, DIB_RGB_COLORS, &bits, NULL, 0);
+    if (gGlyphBmp == NULL || bits == NULL) {
+        uiPlatformShutdownGlyphCache();
+        return false;
+    }
+    gGlyphBits = (unsigned char*)bits;
+    gGlyphOldBmp = (HBITMAP)SelectObject(gGlyphDc, gGlyphBmp);
+    return true;
+}
+
+void uiPlatformShutdownGlyphCache(void) {
+    if (gGlyphDc != NULL && gGlyphOldBmp != NULL) {
+        SelectObject(gGlyphDc, gGlyphOldBmp);
+        gGlyphOldBmp = NULL;
+    }
+    if (gGlyphBmp != NULL) {
+        DeleteObject(gGlyphBmp);
+        gGlyphBmp = NULL;
+    }
+    if (gGlyphDc != NULL) {
+        DeleteDC(gGlyphDc);
+        gGlyphDc = NULL;
+    }
+    gGlyphBits = NULL;
+
+    if (gLineDc != NULL && gLineOldBmp != NULL) {
+        SelectObject(gLineDc, gLineOldBmp);
+        gLineOldBmp = NULL;
+    }
+    if (gLineBmp != NULL) {
+        DeleteObject(gLineBmp);
+        gLineBmp = NULL;
+    }
+    if (gLineDc != NULL) {
+        DeleteDC(gLineDc);
+        gLineDc = NULL;
+    }
+    gLineBits = NULL;
+}
+
+static HFONT createLineFont(int pxSize, bool isMedium, bool isMono) {
+    const wchar_t* face = isMono ? L"Cascadia Mono" : L"Segoe UI";
+    int weight = isMedium ? FW_MEDIUM : FW_NORMAL;
+    return CreateFontW(
+        -pxSize, 0, 0, 0, weight, FALSE, FALSE, FALSE,
+        DEFAULT_CHARSET, OUT_DEFAULT_PRECIS, CLIP_DEFAULT_PRECIS,
+        ANTIALIASED_QUALITY, DEFAULT_PITCH | FF_DONTCARE, face
+    );
+}
+
+int uiPlatformMeasureComplexLine(const char* utf8Text, int pxSize, bool isMedium, bool isMono) {
+    if (utf8Text == NULL || utf8Text[0] == '\0' || pxSize < 6 || pxSize > 48) { return 0; }
+    if (!ensureLineSurface()) { return 0; }
+
+    wchar_t wbuf[256];
+    int wlen = MultiByteToWideChar(CP_UTF8, 0, utf8Text, -1, wbuf, 256);
+    if (wlen <= 1) { return 0; }
+    wlen--;
+
+    HFONT font = createLineFont(pxSize, isMedium, isMono);
+    if (font == NULL) { return 0; }
+    HFONT oldFont = (HFONT)SelectObject(gLineDc, font);
+
+    RECT rc = { 0, 0, 0, 0 };
+    DrawTextW(gLineDc, wbuf, wlen, &rc, DT_SINGLELINE | DT_NOPREFIX | DT_CALCRECT);
+
+    SelectObject(gLineDc, oldFont);
+    DeleteObject(font);
+    return (int)(rc.right - rc.left) + 2;
+}
+
+bool uiPlatformRasterizeComplexLine(
+    const char* utf8Text,
+    int pxSize,
+    bool isMedium,
+    bool isMono,
+    int maxWidthPx,
+    unsigned char* outRgba,
+    int bufW,
+    int bufH,
+    int* outW,
+    int* outH
+) {
+    if (utf8Text == NULL || utf8Text[0] == '\0' || outRgba == NULL || outW == NULL || outH == NULL) {
+        return false;
+    }
+    if (pxSize < 6 || pxSize > 48 || bufW < 4 || bufH < 4) { return false; }
+    if (!ensureLineSurface()) { return false; }
+
+    wchar_t wbuf[256];
+    int wlen = MultiByteToWideChar(CP_UTF8, 0, utf8Text, -1, wbuf, 256);
+    if (wlen <= 1) { return false; }
+    wlen--;
+
+    HFONT font = createLineFont(pxSize, isMedium, isMono);
+    if (font == NULL) { return false; }
+    HFONT oldFont = (HFONT)SelectObject(gLineDc, font);
+
+    RECT rc = { 0, 0, 0, 0 };
+    DrawTextW(gLineDc, wbuf, wlen, &rc, DT_SINGLELINE | DT_NOPREFIX | DT_CALCRECT);
+
+    int natW = (int)(rc.right - rc.left) + 2;
+    int natH = (int)(rc.bottom - rc.top) + 2;
+    if (natW < 1) natW = 1;
+    if (natH < 1) natH = 1;
+
+    bool needsEllipsis = false;
+    int drawW = natW;
+    if (maxWidthPx > 0 && natW > maxWidthPx) {
+        drawW = maxWidthPx;
+        needsEllipsis = true;
+    }
+    if (drawW > bufW) { drawW = bufW; needsEllipsis = true; }
+    if (drawW > G_LINE_DIB_W) { drawW = G_LINE_DIB_W; needsEllipsis = true; }
+    int drawH = natH;
+    if (drawH > bufH) drawH = bufH;
+    if (drawH > G_LINE_DIB_H) drawH = G_LINE_DIB_H;
+
+    for (int y = 0; y < drawH; y++) {
+        memset(gLineBits + (size_t)y * (size_t)G_LINE_DIB_W * 4u, 0, (size_t)drawW * 4u);
+    }
+
+    SetBkMode(gLineDc, TRANSPARENT);
+    SetTextColor(gLineDc, RGB(255, 255, 255));
+    RECT drawRc = { 0, 0, drawW, drawH };
+    UINT fmt = DT_SINGLELINE | DT_NOPREFIX | DT_LEFT | DT_TOP | (needsEllipsis ? DT_END_ELLIPSIS : 0);
+    DrawTextW(gLineDc, wbuf, wlen, &drawRc, fmt);
+    GdiFlush();
+
+    for (int y = 0; y < drawH; y++) {
+        const unsigned char* srcRow = gLineBits + (size_t)y * (size_t)G_LINE_DIB_W * 4u;
+        unsigned char* dstRow = outRgba + (size_t)y * (size_t)drawW * 4u;
+        for (int x = 0; x < drawW; x++) {
+            unsigned char b = srcRow[x * 4 + 0];
+            unsigned char g = srcRow[x * 4 + 1];
+            unsigned char r = srcRow[x * 4 + 2];
+            unsigned char a = r;
+            if (g > a) a = g;
+            if (b > a) a = b;
+            dstRow[x * 4 + 0] = 255;
+            dstRow[x * 4 + 1] = 255;
+            dstRow[x * 4 + 2] = 255;
+            dstRow[x * 4 + 3] = a;
+        }
+    }
+
+    SelectObject(gLineDc, oldFont);
+    DeleteObject(font);
+
+    *outW = drawW;
+    *outH = drawH;
+    return true;
+}
+
+bool uiPlatformRasterizeFallbackGlyph(
+    int codepoint,
+    int pxSize,
+    unsigned char* outRgba,
+    int maxW,
+    int maxH,
+    int* outW,
+    int* outH,
+    int* outAdvance,
+    int* outOffsetX,
+    int* outOffsetY
+) {
+    if (outRgba == NULL || outW == NULL || outH == NULL || outAdvance == NULL || outOffsetX == NULL || outOffsetY == NULL) {
+        return false;
+    }
+    if (codepoint <= 0 || codepoint > 0x10FFFF || pxSize < 6 || pxSize > 48 || maxW < 4 || maxH < 4) {
+        return false;
+    }
+    if (!ensureGlyphSurface()) { return false; }
+
+    wchar_t wch[2];
+    int wlen = 0;
+    if (codepoint <= 0xFFFF) {
+        wch[0] = (wchar_t)codepoint;
+        wlen = 1;
+    }
+    else {
+        int u = codepoint - 0x10000;
+        wch[0] = (wchar_t)(0xD800 + (u >> 10));
+        wch[1] = (wchar_t)(0xDC00 + (u & 0x3FF));
+        wlen = 2;
+    }
+
+    const wchar_t* faceName = L"Segoe UI";
+    if (codepoint >= 0x1F000 || (codepoint >= 0x2600 && codepoint <= 0x27BF)) {
+        faceName = L"Segoe UI Emoji";
+    }
+    else if (codepoint >= 0x2100 && codepoint <= 0x25FF) {
+        faceName = L"Segoe UI Symbol";
+    }
+
+    HFONT font = CreateFontW(
+        -pxSize, 0, 0, 0, FW_NORMAL, FALSE, FALSE, FALSE,
+        DEFAULT_CHARSET, OUT_DEFAULT_PRECIS, CLIP_DEFAULT_PRECIS,
+        ANTIALIASED_QUALITY, DEFAULT_PITCH | FF_DONTCARE, faceName
+    );
+    if (font == NULL) { return false; }
+
+    HFONT oldFont = (HFONT)SelectObject(gGlyphDc, font);
+    memset(gGlyphBits, 0, (size_t)G_GLYPH_DIB_SIZE * (size_t)G_GLYPH_DIB_SIZE * 4u);
+    SetBkMode(gGlyphDc, TRANSPARENT);
+    SetTextColor(gGlyphDc, RGB(255, 255, 255));
+
+    SIZE sz = { 0, 0 };
+    GetTextExtentPoint32W(gGlyphDc, wch, wlen, &sz);
+
+    int drawW = sz.cx + 4;
+    int drawH = sz.cy + 2;
+    if (drawW > maxW) drawW = maxW;
+    if (drawW > G_GLYPH_DIB_SIZE) drawW = G_GLYPH_DIB_SIZE;
+    if (drawH > maxH) drawH = maxH;
+    if (drawH > G_GLYPH_DIB_SIZE) drawH = G_GLYPH_DIB_SIZE;
+    if (drawW < 1) drawW = 1;
+    if (drawH < 1) drawH = 1;
+
+    ExtTextOutW(gGlyphDc, 2, 0, 0, NULL, wch, (UINT)wlen, NULL);
+    GdiFlush();
+
+    for (int y = 0; y < drawH; y++) {
+        const unsigned char* srcRow = gGlyphBits + (size_t)y * (size_t)G_GLYPH_DIB_SIZE * 4u;
+        unsigned char* dstRow = outRgba + (size_t)y * (size_t)drawW * 4u;
+        for (int x = 0; x < drawW; x++) {
+            unsigned char b = srcRow[x * 4 + 0];
+            unsigned char g = srcRow[x * 4 + 1];
+            unsigned char r = srcRow[x * 4 + 2];
+            unsigned char a = r;
+            if (g > a) a = g;
+            if (b > a) a = b;
+            dstRow[x * 4 + 0] = 255;
+            dstRow[x * 4 + 1] = 255;
+            dstRow[x * 4 + 2] = 255;
+            dstRow[x * 4 + 3] = a;
+        }
+    }
+
+    SelectObject(gGlyphDc, oldFont);
+    DeleteObject(font);
+
+    *outW = drawW;
+    *outH = drawH;
+    *outAdvance = (sz.cx > 0) ? (int)sz.cx : (pxSize / 2);
+    *outOffsetX = -2;
+    *outOffsetY = 0;
+    return true;
 }
 
 bool uiPlatformRunBackendSelfTest(char* reportBuf, size_t reportBufSize) {
@@ -886,6 +1198,101 @@ bool uiPlatformRunBackendSelfTest(char* reportBuf, size_t reportBufSize) {
     bool updaterOk = verParseOk && verCmpOk && urlTrustOk && jsonOk && cliOk && peRejectBad && swapOk;
     allOk &= updaterOk;
     APPEND_LINE("backend_updater_unit_and_swap: %s", updaterOk ? "PASS" : "FAIL");
+
+    QrCodeMatrix qm = { 0 };
+    bool qrRejectOk = !qrCodeGenerateUtf8(NULL, 0, &qm) &&
+                      !qrCodeGenerateUtf8("", 0, &qm) &&
+                      !qrCodeGenerateUtf8("a", QR_MAX_UTF8_BYTES + 1u, &qm);
+
+    const char* qrAscii = "https://github.com/The-NeXeR/ClipThat";
+    bool qrAsciiOk = qrCodeGenerateUtf8(qrAscii, strlen(qrAscii), &qm) &&
+                     !qm.hasNonAscii && qm.tier == QR_TIER_SHORT && qm.size >= 21 &&
+                     qrCodeGetModule(&qm, 0, 0) &&
+                     qrCodeGetModule(&qm, 6, 0) &&
+                     qrCodeGetModule(&qm, 0, 6) &&
+                     qrCodeGetModule(&qm, qm.size - 1, 0) &&
+                     qrCodeGetModule(&qm, 0, qm.size - 1) &&
+                     !qrCodeGetModule(&qm, -1, 0) &&
+                     !qrCodeGetModule(&qm, qm.size, 0);
+
+    const char* qrPersian = "\xD8\xB3\xD9\x84\xD8\xA7\xD9\x85 \xD8\xAF\xD9\x86\xDB\x8C\xD8\xA7 \xC2\xB7 \xD9\xBE \xDA\x86 \xDA\x98 \xDA\xAF \xDB\x8C \xC2\xB7 \xDB\xB0\xDB\xB1\xDB\xB2\xDB\xB3\xDB\xB4\xDB\xB5\xDB\xB6\xDB\xB7\xDB\xB8\xDB\xB9";
+    bool qrPersianOk = qrCodeGenerateUtf8(qrPersian, strlen(qrPersian), &qm) &&
+                       qm.hasNonAscii && qm.utf8Bytes == (int)strlen(qrPersian) &&
+                       qm.size >= 21 && qm.version >= 1;
+
+    char denseBuf[1200];
+    memset(denseBuf, 'A', 1100);
+    denseBuf[1100] = '\0';
+    QrCodeMatrix qmDense = { 0 };
+    bool qrDenseOk = qrCodeGenerateUtf8(denseBuf, 1100, &qmDense) &&
+                     qmDense.isDense && qmDense.tier == QR_TIER_DENSE && qmDense.size > 60;
+
+    char maxPersian[2850];
+    size_t mpLen = 0;
+    while (mpLen + 2 <= 2800) {
+        maxPersian[mpLen++] = (char)0xD8;
+        maxPersian[mpLen++] = (char)0xB3;
+    }
+    maxPersian[mpLen] = '\0';
+    QrCodeMatrix qmMaxFa = { 0 };
+    bool qrMaxFaOk = qrCodeGenerateUtf8(maxPersian, mpLen, &qmMaxFa) &&
+                     qmMaxFa.hasNonAscii && qmMaxFa.isDense && qmMaxFa.version <= 40;
+
+    int mSmall = 0, cSmall = 0, mDense = 0, cDense = 0, mTiny = 0, cTiny = 0;
+    qrCodeComputeCardLayout(29, 444, 490, &mSmall, &cSmall);
+    qrCodeComputeCardLayout(qmDense.size, 444, 490, &mDense, &cDense);
+    qrCodeComputeCardLayout(177, 200, 200, &mTiny, &cTiny);
+    bool qrLayoutOk = (cSmall == mSmall * (29 + 8)) &&
+                      (cDense == mDense * (qmDense.size + 8)) &&
+                      (cDense > cSmall) &&
+                      (mSmall >= 4) &&
+                      (mDense >= 2) &&
+                      (mTiny < 2);
+
+    qrCodeCacheClear();
+    bool qrCacheOk = (qrCodeCacheCount() == 0);
+    for (int i = 0; i < 32; i++) {
+        char key[64];
+        int kl = _snprintf_s(key, sizeof(key), _TRUNCATE, "qr_cache_item_%02d", i);
+        QrCodeMatrix tmp = { 0 };
+        qrCacheOk &= qrCodeGetOrGenerateUtf8(key, (size_t)kl, &tmp);
+    }
+    qrCacheOk &= (qrCodeCacheCount() == QR_CACHE_CAP);
+    QrCodeMatrix hit1 = { 0 }, hit2 = { 0 };
+    qrCacheOk &= qrCodeGetOrGenerateUtf8("qr_cache_item_31", 16, &hit1) &&
+                 qrCodeGetOrGenerateUtf8("qr_cache_item_31", 16, &hit2) &&
+                 hit1.size == hit2.size &&
+                 memcmp(hit1.modules, hit2.modules, (size_t)QR_MATRIX_BUF_MAX) == 0;
+    qrCodeCacheClear();
+    qrCacheOk &= (qrCodeCacheCount() == 0);
+
+    wchar_t bigWide[4005];
+    for (int i = 0; i < 4000; i++) { bigWide[i] = L'Z'; }
+    bigWide[4000] = L'\0';
+    ClipboardEntry bigEnt = { .text = bigWide, .length = 4000, .lastUsed = 0, .pinned = false, .next = NULL };
+    UiDisplayItem bigDisp;
+    uiPlatformFillDisplayItem(&bigEnt, &bigDisp);
+    char bigOut[QR_MAX_UTF8_BYTES + 1];
+    size_t bigOutLen = 0;
+    bool qrBigRejectOk = !bigDisp.qrSupported && !uiPlatformEntryToUtf8(&bigEnt, bigOut, sizeof(bigOut), &bigOutLen);
+
+    wchar_t faWide[] = L"\x0633\x0644\x0627\x0645 \x062F\x0646\x06CC\x0627";
+    ClipboardEntry faEnt = { .text = faWide, .length = wcslen(faWide), .lastUsed = 0, .pinned = false, .next = NULL };
+    UiDisplayItem faDisp;
+    uiPlatformFillDisplayItem(&faEnt, &faDisp);
+    char faOut[128];
+    size_t faOutLen = 0;
+    bool qrFaBridgeOk = faDisp.qrSupported && uiPlatformEntryToUtf8(&faEnt, faOut, sizeof(faOut), &faOutLen) &&
+                        faDisp.utf8Bytes == (int)faOutLen && faOutLen > faEnt.length;
+
+    bool qrAllOk = qrRejectOk && qrAsciiOk && qrPersianOk && qrDenseOk && qrMaxFaOk &&
+                   qrLayoutOk && qrCacheOk && qrBigRejectOk && qrFaBridgeOk;
+    allOk &= qrAllOk;
+    APPEND_LINE("backend_qrcode_unit_and_cache: %s (rej=%d asc=%d fa=%d dense=%d maxFa=%d lay=%d cache=%d bridge=%d)",
+                qrAllOk ? "PASS" : "FAIL",
+                qrRejectOk ? 1 : 0, qrAsciiOk ? 1 : 0, qrPersianOk ? 1 : 0,
+                qrDenseOk ? 1 : 0, qrMaxFaOk ? 1 : 0, qrLayoutOk ? 1 : 0, qrCacheOk ? 1 : 0,
+                (qrBigRejectOk && qrFaBridgeOk) ? 1 : 0);
 
     #undef APPEND_LINE
     return allOk;

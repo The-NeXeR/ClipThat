@@ -5,11 +5,11 @@
 
 static void renderTab(UiState* state, UiFilterTab tab, const char* label) {
     Clay_ElementId tabId = CLAY_IDI("FilterTab", (uint32_t)tab);
-    bool hovered = Clay_PointerOver(tabId);
+    bool hovered = !state->qrModalOpen && !state->suppressClicksThisFrame && Clay_PointerOver(tabId);
     bool active = (state->activeTab == tab);
     Clay_String lblStr = uiPushString(state, label);
 
-    if (hovered && IsMouseButtonPressed(MOUSE_BUTTON_LEFT)) {
+    if (!state->qrModalOpen && !state->suppressClicksThisFrame && hovered && IsMouseButtonPressed(MOUSE_BUTTON_LEFT)) {
         state->pendingTabClick = (int)tab;
     }
 

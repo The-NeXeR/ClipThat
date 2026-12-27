@@ -103,13 +103,6 @@ void databaseClose(Database* db) {
 }
 
 
-/*
-
-	Schema for the database:
-	Fuck SQLite, and its Documentation.
-
-*/
-
 // Schema v3 adds `pinned` and a composite index on (pinned DESC, lastUsed DESC, id DESC)
 // so loads, searches, and pruning keep pinned entries first without full-table sorts.
 static const char* schemaV3 =

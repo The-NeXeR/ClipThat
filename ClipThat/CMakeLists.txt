@@ -1,7 +1,7 @@
 cmake_minimum_required(VERSION 3.15)
 
 project(ClipThat
-    VERSION 2.0.1
+    VERSION 2.1.0
     DESCRIPTION "Lightweight clipboard manager for Windows"
     LANGUAGES C
 )
@@ -29,16 +29,28 @@ FetchContent_Declare(
     GIT_SHALLOW TRUE
 )
 
-FetchContent_MakeAvailable(raylib clay)
+FetchContent_Declare(
+    qrcodegen
+    GIT_REPOSITORY https://github.com/nayuki/QR-Code-generator.git
+    GIT_TAG v1.8.0
+    GIT_SHALLOW TRUE
+)
+
+FetchContent_MakeAvailable(raylib clay qrcodegen)
+
+add_library(qrcodegen STATIC
+    ${qrcodegen_SOURCE_DIR}/c/qrcodegen.c
+)
+target_include_directories(qrcodegen PUBLIC ${qrcodegen_SOURCE_DIR}/c)
 
 # ---------------------------------------------------------------------------
 # SQLite3 - bundled amalgamation built as its own static library
 # ---------------------------------------------------------------------------
 add_library(sqlite3 STATIC
-    src/sqlite3.c
+    src/database/sqlite3.c
 )
 
-target_include_directories(sqlite3 PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/include)
+target_include_directories(sqlite3 PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/include/database)
 
 # Unicode CRT / Windows API (replaces CharacterSet=Unicode from the old VS project)
 target_compile_definitions(sqlite3 PRIVATE UNICODE _UNICODE)
@@ -48,44 +60,50 @@ target_compile_definitions(sqlite3 PRIVATE UNICODE _UNICODE)
 # ---------------------------------------------------------------------------
 # WIN32 = Windows GUI subsystem with the WinMain entry point, no console window
 add_executable(ClipThat WIN32
-    src/clipboard.c
-    src/database.c
-    src/history.c
-    src/historyWindow.c
-    src/main.c
-    src/mainWindow.c
-    src/paste.c
-    src/path.c
-    src/session.c
-    src/settings.c
-    src/singleInstanceguard.c
-    src/startup.c
-    src/trayIcon.c
-    src/updater.c
-    src/Ui/uiClayImpl.c
-    src/Ui/uiPlatform.c
-    src/Ui/uiIcons.c
-    src/Ui/uiRenderer.c
-    src/Ui/uiTitleBar.c
-    src/Ui/uiSearchBar.c
-    src/Ui/uiFilterTabs.c
-    src/Ui/uiEntriesList.c
-    src/Ui/uiFooter.c
-    src/Ui/uiInput.c
-    src/Ui/uiApp.c
-    src/Ui/uiSmokeTest.c
+    src/app/historyWindow.c
+    src/app/main.c
+    src/app/mainWindow.c
+    src/clipboard/clipboard.c
+    src/clipboard/history.c
+    src/clipboard/paste.c
+    src/database/database.c
+    src/database/session.c
+    src/platform/path.c
+    src/platform/settings.c
+    src/platform/singleInstanceguard.c
+    src/platform/startup.c
+    src/platform/trayIcon.c
+    src/platform/updater.c
+    src/qr/qrCode.c
+    src/ui/uiClayImpl.c
+    src/ui/uiPlatform.c
+    src/ui/uiIcons.c
+    src/ui/uiRenderer.c
+    src/ui/uiTitleBar.c
+    src/ui/uiSearchBar.c
+    src/ui/uiFilterTabs.c
+    src/ui/uiEntriesList.c
+    src/ui/uiFooter.c
+    src/ui/uiInput.c
+    src/ui/uiQrModal.c
+    src/ui/uiApp.c
+    src/ui/uiSmokeTest.c
     resources/ClipThat.rc
 )
 
 target_include_directories(ClipThat PRIVATE
-    ${CMAKE_CURRENT_SOURCE_DIR}/include
-    ${CMAKE_CURRENT_SOURCE_DIR}/src/Ui
+    ${CMAKE_CURRENT_SOURCE_DIR}/include/app
+    ${CMAKE_CURRENT_SOURCE_DIR}/include/clipboard
+    ${CMAKE_CURRENT_SOURCE_DIR}/include/database
+    ${CMAKE_CURRENT_SOURCE_DIR}/include/platform
+    ${CMAKE_CURRENT_SOURCE_DIR}/include/qr
+    ${CMAKE_CURRENT_SOURCE_DIR}/include/ui
     ${clay_SOURCE_DIR}
 )
 
 if(MSVC)
     target_compile_options(ClipThat PRIVATE /sdl)
-    set_source_files_properties(src/Ui/uiClayImpl.c PROPERTIES COMPILE_OPTIONS "/sdl-")
+    set_source_files_properties(src/ui/uiClayImpl.c PROPERTIES COMPILE_OPTIONS "/sdl-")
 endif()
 
 target_compile_definitions(ClipThat PRIVATE
@@ -99,6 +117,7 @@ target_compile_definitions(ClipThat PRIVATE
 
 target_link_libraries(ClipThat PRIVATE
     sqlite3   # bundled static library built from src/sqlite3.c
+    qrcodegen
     raylib
     opengl32
     gdi32

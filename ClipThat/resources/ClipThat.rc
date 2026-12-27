@@ -1,4 +1,4 @@
-#include "../include/resources.h"
+#include "../include/app/resources.h"
 
 IDI_ICON ICON "ClipThat.ico"
 IDR_FONT_RUBIK_REG RCDATA "fonts/Rubik-Regular.ttf"

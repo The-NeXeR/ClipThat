@@ -70,6 +70,39 @@ int uiAppRunSmokeTest(void) {
     for (int i = 0; i < 4; i++) { uiAppRenderTestFrame(200.0f, 150.0f, 1.0f / 60.0f); }
     TakeScreenshot("smoke_layer1_520x640.png");
 
+    bool unicodeRubikOk = false;
+    {
+        Font tf = fonts->fonts[UI_FONT_TITLE_15];
+        static const int reqCps[] = { 0x00E9, 0x0414, 0x067E, 0x05D0, 0x20AC };
+        unicodeRubikOk = (tf.glyphs != NULL && tf.glyphCount > 0);
+        for (size_t k = 0; k < sizeof(reqCps) / sizeof(reqCps[0]) && unicodeRubikOk; k++) {
+            int gi = GetGlyphIndex(tf, reqCps[k]);
+            if (gi < 0 || gi >= tf.glyphCount || tf.glyphs[gi].value != reqCps[k]) {
+                unicodeRubikOk = false;
+            }
+        }
+    }
+    const char* uniLine = "Caf\xC3\xA9 \xC2\xB7 \xD0\x9F\xD1\x80\xD0\xB8\xD0\xB2\xD0\xB5\xD1\x82 \xC2\xB7 \xD8\xB3\xD9\x84\xD8\xA7\xD9\x85 \xC2\xB7 \xE4\xB8\xAD\xE6\x96\x87 \xC2\xB7 \xE2\x9C\x93 \xF0\x9F\x98\x80";
+    Clay_TextElementConfig uniCfg = { .fontId = UI_FONT_TITLE_15, .fontSize = 15 };
+    Clay_Dimensions uniDim = uiRendererMeasureText(
+        (Clay_StringSlice){ .length = (int32_t)strlen(uniLine), .chars = uniLine },
+        &uniCfg,
+        (void*)fonts->fonts
+    );
+    bool unicodeOk = unicodeRubikOk && (uniDim.width > 80.0f);
+    if (state->itemCount >= 4) {
+        _snprintf_s(state->items[0].title, sizeof(state->items[0].title), _TRUNCATE, "%s", uniLine);
+        _snprintf_s(state->items[1].title, sizeof(state->items[1].title), _TRUNCATE,
+            "Cr\xC3\xA8me br\xC3\xBBl\xC3\xA9" "e \xC2\xB7 \xE2\x82\xAC" "42 \xC2\xB7 \xD0\x94\xD0\xB0 \xC2\xB7 \xD7\xA9\xD7\x9C\xD7\x95\xD7\x9D");
+        _snprintf_s(state->items[2].title, sizeof(state->items[2].title), _TRUNCATE,
+            "\xD9\xBE \xDA\x86 \xDA\xAF \xDB\x8C \xC2\xB7 \xD8\xB3\xD9\x84\xD8\xA7\xD9\x85");
+        _snprintf_s(state->items[3].title, sizeof(state->items[3].title), _TRUNCATE,
+            "\xE4\xB8\xAD\xE6\x96\x87 \xE3\x83\x86\xE3\x82\xB9\xE3\x83\x88 \xED\x95\x9C\xEA\xB5\xAD\xEC\x96\xB4 \xC2\xB7 \xE2\x9C\x93 \xE2\x98\x85 \xF0\x9F\x98\x80");
+        for (int i = 0; i < 3; i++) { uiAppRenderTestFrame(200.0f, 150.0f, 1.0f / 60.0f); }
+        TakeScreenshot("smoke_unicode.png");
+        uiRebuildItems(state);
+    }
+
     state->searchFocused = true;
     state->caretPhase = 0.0f;
     for (int i = 0; i < 24; i++) { uiAppRenderTestFrame(200.0f, 150.0f, 1.0f / 60.0f); }
@@ -81,8 +114,9 @@ int uiAppRunSmokeTest(void) {
     for (int i = 0; i < 24; i++) { uiAppRenderTestFrame(200.0f, 150.0f, 1.0f / 60.0f); }
 
     Clay_ElementData pinBtnData = Clay_GetElementData(CLAY_IDI("RowAction", 0));
-    Clay_ElementData delBtnData = Clay_GetElementData(CLAY_IDI("RowAction", 1));
-    Clay_ElementData extraBtnData = Clay_GetElementData(CLAY_IDI("RowAction", 2));
+    Clay_ElementData qrBtnData = Clay_GetElementData(CLAY_IDI("RowAction", 1));
+    Clay_ElementData delBtnData = Clay_GetElementData(CLAY_IDI("RowAction", 2));
+    Clay_ElementData extraBtnData = Clay_GetElementData(CLAY_IDI("RowAction", 3));
     float aimX = pinBtnData.found ? (pinBtnData.boundingBox.x + pinBtnData.boundingBox.width * 0.5f) : 340.0f;
     float aimY = pinBtnData.found ? (pinBtnData.boundingBox.y + pinBtnData.boundingBox.height * 0.5f) : 152.0f;
     for (int i = 0; i < 20; i++) { uiAppRenderTestFrame(aimX, aimY, 1.0f / 60.0f); }
@@ -92,13 +126,24 @@ int uiAppRunSmokeTest(void) {
     char savedTipText[32] = { 0 };
     _snprintf_s(savedTipText, sizeof(savedTipText), _TRUNCATE, "%s", state->tooltipText);
 
+    bool qrHoverOk = false;
+    if (qrBtnData.found) {
+        float qx = qrBtnData.boundingBox.x + qrBtnData.boundingBox.width * 0.5f;
+        float qy = qrBtnData.boundingBox.y + qrBtnData.boundingBox.height * 0.5f;
+        for (int i = 0; i < 20; i++) { uiAppRenderTestFrame(qx, qy, 1.0f / 60.0f); }
+        qrHoverOk = (state->hoveredActionBtn == 1 &&
+                     state->actionHoverAnim[1] > 0.90f &&
+                     strcmp(state->tooltipText, "QR code") == 0);
+        TakeScreenshot("smoke_qr_hover.png");
+    }
+
     bool delHoverOk = false;
     if (delBtnData.found) {
         float delX = delBtnData.boundingBox.x + delBtnData.boundingBox.width * 0.5f;
         float delY = delBtnData.boundingBox.y + delBtnData.boundingBox.height * 0.5f;
         for (int i = 0; i < 20; i++) { uiAppRenderTestFrame(delX, delY, 1.0f / 60.0f); }
-        delHoverOk = (state->hoveredActionBtn == 1 &&
-                      state->actionHoverAnim[1] > 0.90f &&
+        delHoverOk = (state->hoveredActionBtn == 2 &&
+                      state->actionHoverAnim[2] > 0.90f &&
                       strcmp(state->tooltipText, "Delete") == 0);
     }
 
@@ -106,11 +151,64 @@ int uiAppRunSmokeTest(void) {
                           savedHoverAnim > 0.90f &&
                           savedTipAnim > 0.90f &&
                           strcmp(savedTipText, "Unpin") == 0 &&
+                          qrHoverOk &&
                           delHoverOk &&
                           !extraBtnData.found);
     TakeScreenshot("smoke_action_tooltip.png");
 
     for (int i = 0; i < 16; i++) { uiAppRenderTestFrame(200.0f, 150.0f, 1.0f / 60.0f); }
+
+    bool qrModalAsciiOk = false;
+    bool qrModalPersianOk = false;
+    bool qrModalDenseOk = false;
+    int asciiCardPx = 0;
+    int denseCardPx = 0;
+    state->pendingAction = UI_ACT_SHOW_QR;
+    state->pendingActionIndex = 0;
+    for (int i = 0; i < 20; i++) { uiAppRenderTestFrame(200.0f, 150.0f, 1.0f / 60.0f); }
+    {
+        Rectangle mr = { 0 }, cr = { 0 };
+        int mp = 0;
+        uiQrModalComputeRect(state, &mr, &cr, &mp, &asciiCardPx);
+        qrModalAsciiOk = state->qrModalOpen && state->qrModalAnim > 0.95f &&
+                         !state->qrMatrix.hasNonAscii && mp >= 4 && asciiCardPx > 100;
+        TakeScreenshot("smoke_qr_ascii.png");
+    }
+
+    const char* faQr = "\xD8\xB3\xD9\x84\xD8\xA7\xD9\x85 \xD8\xAF\xD9\x86\xDB\x8C\xD8\xA7 \xC2\xB7 \xD9\xBE \xDA\x86 \xDA\x98 \xDA\xAF \xDB\x8C \xC2\xB7 \xDB\xB0\xDB\xB1\xDB\xB2\xDB\xB3\xDB\xB4\xDB\xB5\xDB\xB6\xDB\xB7\xDB\xB8\xDB\xB9";
+    if (qrCodeGetOrGenerateUtf8(faQr, strlen(faQr), &state->qrMatrix)) {
+        _snprintf_s(state->qrPreviewText, sizeof(state->qrPreviewText), _TRUNCATE, "%s", faQr);
+        _snprintf_s(state->qrMetaText, sizeof(state->qrMetaText), _TRUNCATE,
+            "QR v%d \xC2\xB7 %d B \xC2\xB7 UTF-8", state->qrMatrix.version, state->qrMatrix.utf8Bytes);
+        state->qrModalOpen = true;
+        for (int i = 0; i < 20; i++) { uiAppRenderTestFrame(200.0f, 150.0f, 1.0f / 60.0f); }
+        qrModalPersianOk = state->qrModalOpen && state->qrMatrix.hasNonAscii && state->qrModalAnim > 0.95f;
+        TakeScreenshot("smoke_qr_persian.png");
+    }
+
+    char denseQr[1150];
+    memset(denseQr, 'X', 1100);
+    denseQr[1100] = '\0';
+    if (qrCodeGetOrGenerateUtf8(denseQr, 1100, &state->qrMatrix)) {
+        _snprintf_s(state->qrPreviewText, sizeof(state->qrPreviewText), _TRUNCATE, "Dense payload (1,100 bytes)");
+        _snprintf_s(state->qrMetaText, sizeof(state->qrMetaText), _TRUNCATE,
+            "QR v%d \xC2\xB7 %d B \xC2\xB7 Dense", state->qrMatrix.version, state->qrMatrix.utf8Bytes);
+        state->qrModalOpen = true;
+        for (int i = 0; i < 20; i++) { uiAppRenderTestFrame(200.0f, 150.0f, 1.0f / 60.0f); }
+        Rectangle mr = { 0 }, cr = { 0 };
+        int mp = 0;
+        uiQrModalComputeRect(state, &mr, &cr, &mp, &denseCardPx);
+        qrModalDenseOk = state->qrModalOpen && state->qrMatrix.isDense && denseCardPx > asciiCardPx && mp >= 2;
+        TakeScreenshot("smoke_qr_dense.png");
+    }
+
+    SetWindowSize(UI_DEFAULT_W, UI_DEFAULT_H);
+    state->qrModalOpen = false;
+    state->qrCloseHovered = false;
+    state->suppressClicksThisFrame = false;
+    for (int i = 0; i < 20; i++) { uiAppRenderTestFrame(200.0f, 150.0f, 1.0f / 60.0f); }
+    bool qrModalOk = qrModalAsciiOk && qrModalPersianOk && qrModalDenseOk &&
+                     (state->qrModalAnim < 0.05f) && (state->pendingAction == UI_ACT_NONE);
 
     _snprintf_s(state->searchUtf8, sizeof(state->searchUtf8), _TRUNCATE, "zzzz_no_match_999");
     state->searchLen = strlen(state->searchUtf8);
@@ -227,9 +325,9 @@ int uiAppRunSmokeTest(void) {
     bool idleOk = !uiInputHasFastAnimations(state) && (state->renderedFrameCount > 0);
 
     bool clayOk = !state->clayErrorTriggered;
-    bool allPassed = backendOk && gpuOk && fontsOk && fitOk &&
+    bool allPassed = backendOk && gpuOk && fontsOk && fitOk && unicodeOk &&
                      noCaretInitiallyOk && countDefaultOk && searchAnimOk &&
-                     actionHoverOk && emptySearchCountOk && tabPinnedOk &&
+                     actionHoverOk && qrModalOk && emptySearchCountOk && tabPinnedOk &&
                      tabImageOk && tabFileOk && searchOk && pinIncOk && delOk &&
                      load5kOk && search5kOk && scroll5kOk && resizeMinOk && resizeMaxOk &&
                      idleOk && clayOk;
@@ -243,12 +341,19 @@ int uiAppRunSmokeTest(void) {
         fprintf(rep, "gpu_integrated_default: %s\n", gpuOk ? "PASS" : "FAIL");
         fprintf(rep, "embedded_1to1_rubik_fonts_8slots: %s\n", fontsOk ? "PASS" : "FAIL");
         fprintf(rep, "text_fit_utf8_ellipsis: %s\n", fitOk ? "PASS" : "FAIL");
+        fprintf(rep, "unicode_non_ascii_glyphs: %s (rubik=%d width=%.1f)\n",
+                unicodeOk ? "PASS" : "FAIL", unicodeRubikOk ? 1 : 0, uniDim.width);
         fprintf(rep, "search_unfocused_initially: %s\n", noCaretInitiallyOk ? "PASS" : "FAIL");
         fprintf(rep, "default_counts_7_2_5: %s\n", countDefaultOk ? "PASS" : "FAIL");
         fprintf(rep, "search_focus_anim: %s (anim=%.3f)\n", searchAnimOk ? "PASS" : "FAIL", savedSearchAnim);
         fprintf(rep, "action_hover_tooltip_anim: %s (btn=%d anim=%.3f tipAnim=%.3f tip=\"%s\")\n",
                 actionHoverOk ? "PASS" : "FAIL", savedHoverBtn, savedHoverAnim,
                 savedTipAnim, savedTipText);
+        fprintf(rep, "qr_modal_ascii_persian_dense: %s (asc=%d/%dpx fa=%d dense=%d/%dpx)\n",
+                qrModalOk ? "PASS" : "FAIL",
+                qrModalAsciiOk ? 1 : 0, asciiCardPx,
+                qrModalPersianOk ? 1 : 0,
+                qrModalDenseOk ? 1 : 0, denseCardPx);
         fprintf(rep, "empty_search_zero_crash: %s\n", emptySearchCountOk ? "PASS" : "FAIL");
         fprintf(rep, "tabs_search_pin_delete: %s (delMid=%d delCommit=%d delRapid=%d toast=\"%s\")\n",
                 (tabPinnedOk && tabImageOk && tabFileOk && searchOk && pinIncOk && delOk) ? "PASS" : "FAIL",
